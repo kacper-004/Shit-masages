@@ -19,6 +19,7 @@ data class ServerPeer(
     val name: String,
     val status: String,
     val avatar: Int,
+    val avatarData: String = "",
 )
 
 class ServerLink(
@@ -26,7 +27,8 @@ class ServerLink(
     private val self: () -> SelfInfo,
     private val host: () -> String,
     private val port: () -> Int,
-    private val password: () -> String,
+    private val serverPassword: () -> String,
+    private val token: () -> String,
     private val onEvent: (NetEvent) -> Unit,
     private val onPeers: (List<ServerPeer>) -> Unit,
     private val onPeer: (ServerPeer) -> Unit,
@@ -47,6 +49,9 @@ class ServerLink(
     @Volatile
     private var hostCache: String = ""
 
+    @Volatile
+    private var authOk: Boolean = false
+
     private val writeLock = Any()
     private val acks = ConcurrentHashMap<String, CompletableDeferred<Boolean>>()
 
@@ -64,15 +69,23 @@ class ServerLink(
                     delay(4000)
                     continue
                 }
+                val tok = token()
+                if (tok.isEmpty()) {
+                    lastError = "Sesja wygasła — wyloguj się i zaloguj ponownie"
+                    onState(false, lastError)
+                    delay(4000)
+                    continue
+                }
                 try {
                     lastError = null
+                    authOk = false
                     val s = Socket()
                     s.tcpNoDelay = true
                     s.connect(InetSocketAddress(h, p), 5000)
                     socket = s
                     val w = s.getOutputStream().bufferedWriter(Charsets.UTF_8)
                     writer = w
-                    writeLine(w, Wire.serverLogin(self(), password()))
+                    writeLine(w, Wire.serverAuth("token", self(), serverPassword = serverPassword(), token = tok))
                     val reader = s.getInputStream().bufferedReader(Charsets.UTF_8)
                     var greetingDone = false
                     while (isActive) {
@@ -82,7 +95,7 @@ class ServerLink(
                             lastError = err
                             break
                         }
-                        if (!greetingDone) {
+                        if (!greetingDone && authOk) {
                             greetingDone = true
                             attempt = 0
                             onState(true, null)
@@ -135,6 +148,10 @@ class ServerLink(
 
     fun sendPing() = sendFire(Wire.ping())
 
+    fun sendProfile(json: String) = sendFire(json)
+
+    fun sendLogout(json: String) = sendFire(json)
+
     private fun sendFire(json: String) {
         val w = writer ?: return
         runCatching { synchronized(writeLock) { writeLine(w, json) } }
@@ -154,6 +171,9 @@ class ServerLink(
     private fun handleLine(line: String): String? {
         val o = runCatching { JSONObject(line) }.getOrNull() ?: return null
         when (o.optString("t")) {
+            "auth" -> {
+                if (o.optBoolean("ok")) authOk = true else return o.optString("error", "Nie udało się zalogować")
+            }
             "peers" -> {
                 val arr = o.optJSONArray("list")
                 val list = mutableListOf<ServerPeer>()
@@ -179,6 +199,7 @@ class ServerLink(
                             from = from,
                             name = o.optString("name", "Nieznany"),
                             avatar = o.optInt("avatar"),
+                            avatarData = o.optString("avatarImg"),
                             text = o.optString("text"),
                             ts = o.optLong("ts", System.currentTimeMillis()),
                             tcpPort = 0,
@@ -219,5 +240,6 @@ class ServerLink(
         name = o.optString("name", "Nieznany"),
         status = o.optString("status"),
         avatar = o.optInt("avatar"),
+        avatarData = o.optString("avatarImg"),
     )
 }

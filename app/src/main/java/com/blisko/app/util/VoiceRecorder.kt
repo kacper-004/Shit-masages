@@ -10,37 +10,48 @@ class VoiceRecorder(private val context: Context) {
     private var file: File? = null
     private var startedAt = 0L
 
+    fun elapsedMs(): Long = if (startedAt > 0L) System.currentTimeMillis() - startedAt else 0L
+
     fun start(): Boolean {
-        val out = File(context.cacheDir, "voice_${System.currentTimeMillis()}.m4a")
-        return runCatching {
-            val r = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else MediaRecorder()
-            r.setAudioSource(MediaRecorder.AudioSource.MIC)
-            r.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-            r.setAudioEncodingBitRate(64000)
-            r.setAudioSamplingRate(44100)
-            r.setOutputFile(out.absolutePath)
-            r.prepare()
-            r.start()
-            recorder = r
-            file = out
-            startedAt = System.currentTimeMillis()
-            true
-        }.getOrElse {
-            runCatching { recorder?.release() }
-            recorder = null
+        cancel()
+        val sources = intArrayOf(
+            MediaRecorder.AudioSource.MIC,
+            MediaRecorder.AudioSource.VOICE_RECOGNITION,
+            MediaRecorder.AudioSource.DEFAULT,
+        )
+        for (source in sources) {
+            val out = File(context.cacheDir, "voice_${System.currentTimeMillis()}.m4a")
+            val r = runCatching {
+                val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) MediaRecorder(context) else MediaRecorder()
+                rec.setAudioSource(source)
+                rec.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                rec.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                rec.setAudioChannels(1)
+                rec.setAudioEncodingBitRate(64000)
+                rec.setAudioSamplingRate(44100)
+                rec.setOutputFile(out.absolutePath)
+                rec.prepare()
+                rec.start()
+                rec
+            }.getOrNull()
+            if (r != null) {
+                recorder = r
+                file = out
+                startedAt = System.currentTimeMillis()
+                return true
+            }
             runCatching { out.delete() }
-            file = null
-            false
         }
+        return false
     }
 
     fun stop(): Pair<File, Long>? {
         val r = recorder ?: return null
         val f = file
-        val dur = System.currentTimeMillis() - startedAt
+        val dur = elapsedMs()
         recorder = null
         file = null
+        startedAt = 0L
         val ok = runCatching {
             r.stop()
             r.release()
@@ -57,12 +68,14 @@ class VoiceRecorder(private val context: Context) {
 
     fun cancel() {
         val r = recorder
+        val f = file
         recorder = null
+        file = null
+        startedAt = 0L
         if (r != null) {
             runCatching { r.stop() }
             runCatching { r.release() }
         }
-        runCatching { file?.delete() }
-        file = null
+        runCatching { f?.delete() }
     }
 }

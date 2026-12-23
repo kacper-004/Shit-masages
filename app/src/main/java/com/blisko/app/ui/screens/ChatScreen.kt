@@ -95,6 +95,8 @@ import com.blisko.app.data.MessageStatus
 import com.blisko.app.ui.components.BlurredBlobs
 import com.blisko.app.ui.design.AppText
 import com.blisko.app.ui.design.AppTextStyle
+import com.blisko.app.ui.design.DsButton
+import com.blisko.app.ui.design.DsButtonStyle
 import com.blisko.app.ui.design.DsDialog
 import com.blisko.app.ui.design.DsIconButton
 import com.blisko.app.ui.design.DsLoading
@@ -472,17 +474,45 @@ fun ChatScreen(
 
     DsDialog(
         show = showAttach,
-        title = "Wyślij załącznik",
-        text = "„Zdjęcie” — wybierz z galerii. „Plik” — dowolny dokument (maks. 12 MB).",
-        confirmText = "Zdjęcie",
-        dismissText = "Plik",
-        onConfirm = {
-            showAttach = false
-            imagePicker.launch("image/*")
-        },
-        onDismiss = {
-            showAttach = false
-            filePicker.launch("*/*")
+        title = "Wyślij",
+        text = "Co chcesz wysłać? Głosówka nagrywa się od razu w aplikacji.",
+        confirmText = "Anuluj",
+        onConfirm = { showAttach = false },
+        onDismiss = { showAttach = false },
+        extraContent = {
+            Spacer(Modifier.height(8.dp))
+            DsButton(
+                text = "Zdjęcie z galerii",
+                onClick = {
+                    showAttach = false
+                    imagePicker.launch("image/*")
+                },
+                modifier = Modifier.fillMaxWidth(),
+                style = DsButtonStyle.TONAL,
+                icon = AppIcons.Image,
+            )
+            Spacer(Modifier.height(8.dp))
+            DsButton(
+                text = "Głosówka — nagraj teraz",
+                onClick = {
+                    showAttach = false
+                    startRecording()
+                },
+                modifier = Modifier.fillMaxWidth(),
+                style = DsButtonStyle.TONAL,
+                icon = AppIcons.Mic,
+            )
+            Spacer(Modifier.height(8.dp))
+            DsButton(
+                text = "Plik",
+                onClick = {
+                    showAttach = false
+                    filePicker.launch("*/*")
+                },
+                modifier = Modifier.fillMaxWidth(),
+                style = DsButtonStyle.TONAL,
+                icon = AppIcons.File,
+            )
         },
     )
 

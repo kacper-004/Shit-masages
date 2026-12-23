@@ -64,6 +64,8 @@ data class UserProfile(
     val status: String,
     val avatarColor: Int,
     val createdAt: Long,
+    val avatarData: String = "",
+    val token: String = "",
 )
 
 data class ManualPeer(
@@ -97,7 +99,7 @@ data class AppSettings(
     val readReceipts: Boolean = true,
     val time24h: Boolean = true,
     val showUnreadBadge: Boolean = true,
-    val connMode: ConnMode = ConnMode.LAN,
+    val connMode: ConnMode = ConnMode.SERVER,
     val serverHost: String = DEFAULT_SERVER_HOST,
     val serverPort: Int = 42102,
     val serverPassword: String = "",
@@ -113,6 +115,7 @@ data class Peer(
     val lastSeen: Long,
     val online: Boolean,
     val manual: Boolean = false,
+    val avatarData: String = "",
 )
 
 enum class MessageKind(val wire: String) {
@@ -150,6 +153,7 @@ data class Chat(
     val peerIp: String,
     val peerPort: Int,
     val messages: List<ChatMessage>,
+    val peerAvatarData: String = "",
 ) {
     val lastMessage: ChatMessage? get() = messages.lastOrNull()
     val unreadCount: Int get() = messages.count { !it.fromMe && it.status != MessageStatus.READ }

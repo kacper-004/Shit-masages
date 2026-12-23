@@ -13,6 +13,8 @@ object JsonCodec {
         .put("status", p.status)
         .put("avatar", p.avatarColor)
         .put("createdAt", p.createdAt)
+        .put("avatarData", p.avatarData)
+        .put("token", p.token)
 
     fun profileFromJson(o: JSONObject): UserProfile = UserProfile(
         id = o.optString("id"),
@@ -22,6 +24,8 @@ object JsonCodec {
         status = o.optString("status"),
         avatarColor = o.optInt("avatar", 0),
         createdAt = o.optLong("createdAt", 0L),
+        avatarData = o.optString("avatarData"),
+        token = o.optString("token"),
     )
 
     fun settingsToJson(s: AppSettings): JSONObject = JSONObject()
@@ -86,7 +90,7 @@ object JsonCodec {
             readReceipts = o.optBoolean("readReceipts", d.readReceipts),
             time24h = o.optBoolean("time24h", d.time24h),
             showUnreadBadge = o.optBoolean("showUnreadBadge", d.showUnreadBadge),
-            connMode = enumOr(o.optString("connMode"), d.connMode),
+            connMode = ConnMode.SERVER,
             serverHost = o.optString("serverHost", "").ifBlank { d.serverHost },
             serverPort = o.optInt("serverPort", d.serverPort).coerceIn(1, 65535),
             serverPassword = o.optString("serverPassword", d.serverPassword),
@@ -118,6 +122,7 @@ object JsonCodec {
                     .put("name", chat.peerName)
                     .put("status", chat.peerStatus)
                     .put("avatar", chat.peerAvatar)
+                    .put("avatarData", chat.peerAvatarData)
                     .put("ip", chat.peerIp)
                     .put("port", chat.peerPort)
                     .put("messages", msgs),
@@ -158,6 +163,7 @@ object JsonCodec {
                 peerIp = c.optString("ip"),
                 peerPort = c.optInt("port", 42101),
                 messages = msgs,
+                peerAvatarData = c.optString("avatarData"),
             )
         }
         return result

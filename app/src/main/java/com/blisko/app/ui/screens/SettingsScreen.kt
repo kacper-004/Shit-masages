@@ -1,6 +1,8 @@
 package com.blisko.app.ui.screens
 
 import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -29,6 +31,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -46,7 +49,6 @@ import com.blisko.app.BuildConfig
 import com.blisko.app.data.AppSettings
 import com.blisko.app.data.AuthMethod
 import com.blisko.app.data.BubbleStyle
-import com.blisko.app.data.ConnMode
 import com.blisko.app.data.DesignSystem
 import com.blisko.app.data.NetState
 import com.blisko.app.data.PaletteId
@@ -67,12 +69,14 @@ import com.blisko.app.ui.design.AppTextStyle
 import com.blisko.app.ui.design.DsCard
 import com.blisko.app.ui.design.DsDialog
 import com.blisko.app.ui.design.DsIconButton
+import com.blisko.app.ui.design.DsLoading
 import com.blisko.app.ui.design.DsSegmented
 import com.blisko.app.ui.design.DsSlider
 import com.blisko.app.ui.design.DsTextField
 import com.blisko.app.ui.theme.AppColors
 import com.blisko.app.ui.theme.AppIcons
 import com.blisko.app.ui.theme.AppTheme
+import kotlinx.coroutines.launch
 import kotlin.math.round
 import kotlin.math.roundToInt
 
@@ -91,7 +95,6 @@ fun SettingsScreen(
     var showLogout by remember { mutableStateOf(false) }
     var showReset by remember { mutableStateOf(false) }
     var showServerConfig by remember { mutableStateOf(false) }
-    val serverMode = settings.connMode == ConnMode.SERVER
     val canDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     LazyColumn(
@@ -99,7 +102,7 @@ fun SettingsScreen(
         contentPadding = PaddingValues(bottom = 116.dp),
     ) {
         item {
-            ScreenHeader(title = "Ustawienia", subtitle = "Dopasuj Blisko do siebie")
+            ScreenHeader(title = "Ustawienia", subtitle = "Dopasuj Vmeseges do siebie")
         }
 
         if (profile != null) {
@@ -111,7 +114,7 @@ fun SettingsScreen(
                     contentPadding = PaddingValues(16.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        Avatar(name = profile.name, colorIndex = profile.avatarColor, size = 54.dp)
+                        Avatar(name = profile.name, colorIndex = profile.avatarColor, size = 54.dp, imageData = profile.avatarData)
                         Spacer(Modifier.width(14.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             AppText(
@@ -386,73 +389,29 @@ fun SettingsScreen(
         item {
             Column(modifier = Modifier.padding(horizontal = 14.dp)) {
                 SettingsSection(title = "Sieć") {
-                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                        AppText(text = "Sposób łączenia", style = AppTextStyle.BODY, fontWeight = FontWeight.Medium)
-                        Spacer(Modifier.height(8.dp))
-                        DsSegmented(
-                            options = ConnMode.entries.map { it.label },
-                            selectedIndex = settings.connMode.ordinal,
-                            onSelect = { index ->
-                                controller.updateSettings { it.copy(connMode = ConnMode.entries[index]) }
-                            },
-                        )
-                    }
+                    SettingClickRow(
+                        title = "Serwer",
+                        subtitle = if (settings.serverHost.isBlank()) "Nie ustawiono — dotknij, aby skonfigurować"
+                        else "${settings.serverHost}:${settings.serverPort}",
+                        leadingIcon = AppIcons.Bolt,
+                        onClick = { showServerConfig = true },
+                    )
                     RowDivider()
-                    if (serverMode) {
-                        SettingClickRow(
-                            title = "Serwer",
-                            subtitle = if (settings.serverHost.isBlank()) "Nie ustawiono — dotknij, aby skonfigurować"
-                            else "${settings.serverHost}:${settings.serverPort}",
-                            leadingIcon = AppIcons.Bolt,
-                            onClick = { showServerConfig = true },
-                        )
-                        RowDivider()
-                        SettingRow(
-                            title = "Status połączenia",
-                            subtitle = when {
-                                net.linkConnected -> "Połączono z serwerem"
-                                net.linkError != null -> net.linkError
-                                else -> "Łączenie..."
-                            },
-                            leadingIcon = AppIcons.Info,
-                        )
-                        RowDivider()
-                        SettingRow(
-                            title = "Hasło serwera",
-                            subtitle = if (settings.serverPassword.isBlank()) "Brak" else "Ustawione",
-                            leadingIcon = AppIcons.Lock,
-                        )
-                    } else {
-                        SettingSwitchRow(
-                            title = "Widoczność w sieci",
-                            subtitle = "Inne urządzenia mogą Cię znaleźć",
-                            checked = settings.discoverable,
-                            onCheckedChange = { controller.toggleDiscoverable(it) },
-                        )
-                        RowDivider()
-                        SettingRow(
-                            title = "Adres IP",
-                            subtitle = if (net.localIps.isEmpty()) "Brak połączenia z Wi-Fi" else net.localIps.joinToString(", "),
-                            leadingIcon = AppIcons.Wifi,
-                        )
-                        RowDivider()
-                        SettingRow(
-                            title = "Porty",
-                            subtitle = "${Wire.TCP_PORT} (wiadomości) • ${Wire.DISCOVERY_PORT} (wykrywanie)",
-                            leadingIcon = AppIcons.Bolt,
-                        )
-                        RowDivider()
-                        SettingRow(
-                            title = "Status nasłuchu",
-                            subtitle = when {
-                                net.serverError != null -> "Błąd serwera: ${net.serverError}"
-                                net.discoveryError != null -> "Błąd wykrywania: ${net.discoveryError}"
-                                net.serverRunning -> "Gotowy na wiadomości" + if (settings.discoverable) " • widoczny w sieci" else ""
-                                else -> "Uruchamianie..."
-                            },
-                            leadingIcon = AppIcons.Info,
-                        )
-                    }
+                    SettingRow(
+                        title = "Status połączenia",
+                        subtitle = when {
+                            net.linkConnected -> "Połączono z serwerem"
+                            net.linkError != null -> net.linkError
+                            else -> "Łączenie..."
+                        },
+                        leadingIcon = AppIcons.Info,
+                    )
+                    RowDivider()
+                    SettingRow(
+                        title = "Hasło serwera",
+                        subtitle = if (settings.serverPassword.isBlank()) "Brak" else "Ustawione",
+                        leadingIcon = AppIcons.Lock,
+                    )
                 }
             }
         }
@@ -463,14 +422,14 @@ fun SettingsScreen(
                 SettingsSection(title = "Konto") {
                     SettingClickRow(
                         title = "Edytuj profil",
-                        subtitle = "Imię, status i kolor awatara",
+                        subtitle = "Imię, status, zdjęcie i kolor awatara",
                         leadingIcon = AppIcons.Person,
                         onClick = { showEditProfile = true },
                     )
                     RowDivider()
                     SettingClickRow(
-                        title = "Wyloguj i usuń konto",
-                        subtitle = "Usuwa profil i historię z tego urządzenia",
+                        title = "Wyloguj się",
+                        subtitle = "Usuwa profil i historię z tego urządzenia (konto zostaje na serwerze)",
                         leadingIcon = AppIcons.Logout,
                         titleColor = colors.error,
                         onClick = { showLogout = true },
@@ -484,8 +443,8 @@ fun SettingsScreen(
             Column(modifier = Modifier.padding(horizontal = 14.dp)) {
                 SettingsSection(title = "O aplikacji") {
                     SettingRow(
-                        title = "Blisko ${BuildConfig.VERSION_NAME}",
-                        subtitle = "Rozmównica LAN i serwer relay bez chmury, kont i reklam",
+                        title = "Vmeseges ${BuildConfig.VERSION_NAME}",
+                        subtitle = "Komunikator z własnym serwerem — bez reklam",
                         leadingIcon = AppIcons.Chat,
                     )
                     RowDivider()
@@ -497,14 +456,14 @@ fun SettingsScreen(
                     )
                     RowDivider()
                     SettingRow(
-                        title = "Wykrywanie urządzeń",
-                        subtitle = "UDP ${Wire.DISCOVERY_PORT} • wiadomości TCP ${Wire.TCP_PORT}",
-                        leadingIcon = AppIcons.Wifi,
+                        title = "Serwer relay",
+                        subtitle = "TCP ${Wire.SERVER_PORT} • konta i wiadomości na Twoim serwerze",
+                        leadingIcon = AppIcons.Bolt,
                     )
                 }
                 Spacer(Modifier.height(18.dp))
                 AppText(
-                    text = "Twoje rozmowy, Twój serwer. Bez chmury, bez reklam.",
+                    text = "Twój serwer, Twoje rozmowy. Bez chmury, bez reklam.",
                     style = AppTextStyle.CAPTION,
                     color = colors.onSurfaceVariant,
                     modifier = Modifier.fillMaxWidth(),
@@ -516,9 +475,10 @@ fun SettingsScreen(
 
     if (showEditProfile && profile != null) {
         EditProfileDialog(
+            controller = controller,
             profile = profile,
-            onSave = { name, status, avatar ->
-                controller.updateProfile(name, status, avatar)
+            onSave = { name, status, avatar, avatarData ->
+                controller.updateProfile(name, status, avatar, avatarData)
                 showEditProfile = false
             },
             onDismiss = { showEditProfile = false },
@@ -528,8 +488,8 @@ fun SettingsScreen(
     DsDialog(
         show = showLogout,
         title = "Wylogować się?",
-        text = "Profil i cała historia rozmów zostaną usunięte z tego urządzenia. Ustawienia wyglądu zostaną zapamiętane.",
-        confirmText = "Usuń konto",
+        text = "Profil i cała historia rozmów zostaną usunięte z tego urządzenia. Konto na serwerze zostaje — możesz zalogować się ponownie w każdej chwili.",
+        confirmText = "Wyloguj",
         dismissText = "Anuluj",
         destructive = true,
         onConfirm = {
@@ -582,7 +542,7 @@ private fun ServerConfigDialog(
 
     DsDialog(
         show = true,
-        title = "Serwer Blisko",
+        title = "Serwer Vmeseges",
         text = "Wpisz adres komputera, na którym działa blisko-server.js, oraz port i hasło (jeśli ustawione na serwerze).",
         confirmText = "Zapisz",
         dismissText = "Anuluj",
@@ -794,22 +754,44 @@ private fun DesignPreview(system: DesignSystem, colors: AppColors) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EditProfileDialog(
+    controller: AppController,
     profile: UserProfile,
-    onSave: (String, String, Int) -> Unit,
+    onSave: (String, String, Int, String) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var name by rememberSaveable { mutableStateOf(profile.name) }
     var status by rememberSaveable { mutableStateOf(profile.status) }
     var avatar by rememberSaveable { mutableStateOf(profile.avatarColor) }
+    var avatarData by rememberSaveable { mutableStateOf(profile.avatarData) }
+    var busyAvatar by remember { mutableStateOf(false) }
+    var avatarError by remember { mutableStateOf<String?>(null) }
     val colors = AppTheme.colors
+    val scope = rememberCoroutineScope()
+
+    val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) {
+            busyAvatar = true
+            avatarError = null
+            scope.launch {
+                val data = controller.prepareAvatar(uri)
+                busyAvatar = false
+                if (data.isNullOrEmpty()) {
+                    avatarError = "Nie udało się wczytać zdjęcia"
+                } else {
+                    avatarData = data
+                }
+            }
+        }
+    }
 
     DsDialog(
         show = true,
         title = "Edytuj profil",
+        text = "Imię, status, zdjęcie i kolor awatara.",
         confirmText = "Zapisz",
         dismissText = "Anuluj",
         onConfirm = {
-            if (name.trim().length >= 2) onSave(name.trim(), status.trim(), avatar)
+            if (name.trim().length >= 2 && !busyAvatar) onSave(name.trim(), status.trim(), avatar, avatarData)
         },
         onDismiss = onDismiss,
         extraContent = {
@@ -831,17 +813,71 @@ private fun EditProfileDialog(
             )
             Spacer(Modifier.height(12.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Avatar(name = name.ifBlank { "?" }, colorIndex = avatar, size = 44.dp)
-                Spacer(Modifier.width(10.dp))
-                FlowRow(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
-                    AvatarPalette.forEachIndexed { index, color ->
-                        ColorChoice(
-                            color = color,
-                            selected = avatar == index,
-                            onClick = { avatar = index },
-                            size = 26.dp,
+                Box(
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .clickable(enabled = !busyAvatar) { imagePicker.launch("image/*") },
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Avatar(
+                        name = name.ifBlank { "?" },
+                        colorIndex = avatar,
+                        size = 54.dp,
+                        imageData = avatarData,
+                    )
+                    if (busyAvatar) DsLoading(size = 24.dp)
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        AppText(
+                            text = if (avatarData.isEmpty()) "Dodaj zdjęcie" else "Zmień zdjęcie",
+                            style = AppTextStyle.CAPTION,
+                            color = colors.primary,
+                            fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .clickable(enabled = !busyAvatar) { imagePicker.launch("image/*") }
+                                .padding(horizontal = 6.dp, vertical = 4.dp),
                         )
+                        if (avatarData.isNotEmpty()) {
+                            AppText(
+                                text = "Usuń",
+                                style = AppTextStyle.CAPTION,
+                                color = colors.error,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .clickable(enabled = !busyAvatar) { avatarData = "" }
+                                    .padding(horizontal = 6.dp, vertical = 4.dp),
+                            )
+                        }
                     }
+                    AppText(
+                        text = "Zdjęcie z galerii lub kolor tła poniżej",
+                        style = AppTextStyle.CAPTION,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+            }
+            val aerr = avatarError
+            if (aerr != null) {
+                AppText(
+                    text = aerr,
+                    style = AppTextStyle.CAPTION,
+                    color = colors.error,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                AvatarPalette.forEachIndexed { index, color ->
+                    ColorChoice(
+                        color = color,
+                        selected = avatar == index,
+                        onClick = { avatar = index },
+                        size = 30.dp,
+                    )
                 }
             }
             if (name.trim().length < 2) {

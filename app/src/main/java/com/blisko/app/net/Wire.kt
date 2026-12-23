@@ -9,6 +9,7 @@ data class SelfInfo(
     val status: String,
     val avatar: Int,
     val tcpPort: Int = Wire.TCP_PORT,
+    val avatarData: String = "",
 )
 
 data class DiscoveredPeer(
@@ -18,6 +19,7 @@ data class DiscoveredPeer(
     val avatar: Int,
     val ip: String,
     val tcpPort: Int,
+    val avatarData: String = "",
 )
 
 data class PongInfo(
@@ -26,6 +28,7 @@ data class PongInfo(
     val status: String,
     val avatar: Int,
     val tcpPort: Int,
+    val avatarData: String = "",
 )
 
 object Wire {
@@ -34,19 +37,48 @@ object Wire {
     const val TCP_PORT = 42101
     const val SERVER_PORT = 42102
 
-    fun serverLogin(me: SelfInfo, password: String): String =
+    fun serverAuth(
+        mode: String,
+        me: SelfInfo,
+        serverPassword: String = "",
+        identifier: String = "",
+        accountPassword: String = "",
+        method: String = "",
+        name: String = "",
+        token: String = "",
+    ): String {
+        val o = JSONObject()
+            .put("app", APP_TAG)
+            .put("t", "auth")
+            .put("mode", mode)
+            .put("id", me.id)
+            .put("sp", serverPassword)
+            .put("name", name.ifEmpty { me.name })
+            .put("status", me.status)
+            .put("avatar", me.avatar)
+        if (token.isNotEmpty()) o.put("token", token)
+        if (identifier.isNotEmpty()) o.put("identifier", identifier)
+        if (accountPassword.isNotEmpty()) o.put("pass", accountPassword)
+        if (method.isNotEmpty()) o.put("method", method)
+        if (me.avatarData.isNotEmpty()) o.put("avatarImg", me.avatarData)
+        return o.toString()
+    }
+
+    fun profileUpdate(me: SelfInfo): String =
         JSONObject()
             .put("app", APP_TAG)
-            .put("t", "login")
-            .put("id", me.id)
+            .put("t", "profile")
             .put("name", me.name)
             .put("status", me.status)
             .put("avatar", me.avatar)
-            .put("password", password)
+            .put("avatarImg", me.avatarData)
             .toString()
 
-    fun hello(me: SelfInfo, reply: Boolean = false): String =
-        JSONObject()
+    fun logoutToken(token: String): String =
+        JSONObject().put("app", APP_TAG).put("t", "logout").put("token", token).toString()
+
+    fun hello(me: SelfInfo, reply: Boolean = false): String {
+        val o = JSONObject()
             .put("app", APP_TAG)
             .put("t", "hello")
             .put("id", me.id)
@@ -55,7 +87,9 @@ object Wire {
             .put("avatar", me.avatar)
             .put("tcp", me.tcpPort)
             .put("re", reply)
-            .toString()
+        if (me.avatarData.isNotEmpty()) o.put("avatarImg", me.avatarData)
+        return o.toString()
+    }
 
     fun probe(id: String): String =
         JSONObject().put("app", APP_TAG).put("t", "probe").put("id", id).toString()
@@ -88,6 +122,7 @@ object Wire {
             .put("ts", ts)
             .put("tcp", from.tcpPort)
         if (kind != "text") o.put("kind", kind)
+        if (from.avatarData.isNotEmpty()) o.put("avatarImg", from.avatarData)
         if (data != null) o.put("data", data)
         if (mime.isNotEmpty()) o.put("mime", mime)
         if (fileName.isNotEmpty()) o.put("fname", fileName)
@@ -118,8 +153,8 @@ object Wire {
     fun ping(): String =
         JSONObject().put("app", APP_TAG).put("t", "ping").toString()
 
-    fun pong(me: SelfInfo): String =
-        JSONObject()
+    fun pong(me: SelfInfo): String {
+        val o = JSONObject()
             .put("app", APP_TAG)
             .put("t", "pong")
             .put("id", me.id)
@@ -127,7 +162,9 @@ object Wire {
             .put("status", me.status)
             .put("avatar", me.avatar)
             .put("tcp", me.tcpPort)
-            .toString()
+        if (me.avatarData.isNotEmpty()) o.put("avatarImg", me.avatarData)
+        return o.toString()
+    }
 
     fun parsePong(o: JSONObject): PongInfo? {
         if (o.optString("t") != "pong") return null
@@ -139,6 +176,7 @@ object Wire {
             status = o.optString("status"),
             avatar = o.optInt("avatar"),
             tcpPort = o.optInt("tcp", TCP_PORT),
+            avatarData = o.optString("avatarImg"),
         )
     }
 }

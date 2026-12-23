@@ -28,6 +28,7 @@ sealed interface NetEvent {
         val fileName: String = "",
         val size: Long = 0L,
         val durationMs: Long = 0L,
+        val avatarData: String = "",
     ) : NetEvent
 
     data class Read(val ids: List<String>) : NetEvent
@@ -108,6 +109,7 @@ class LanMessenger(
                                 from = from,
                                 name = o.optString("name", "Nieznany"),
                                 avatar = o.optInt("avatar"),
+                                avatarData = o.optString("avatarImg"),
                                 text = o.optString("text"),
                                 ts = o.optLong("ts", System.currentTimeMillis()),
                                 tcpPort = o.optInt("tcp", Wire.TCP_PORT),

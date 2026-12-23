@@ -42,7 +42,7 @@ fun HomeScreen(
     val unread = chats.values.sumOf { it.unreadCount }
     val items = listOf(
         DsNavItem("Czaty", AppIcons.Chat, badge = if (settings.showUnreadBadge) unread else 0),
-        DsNavItem("Blisko", AppIcons.Wifi),
+        DsNavItem("Osoby", AppIcons.Person),
         DsNavItem("Ustawienia", AppIcons.Tune),
     )
 

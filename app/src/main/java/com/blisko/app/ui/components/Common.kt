@@ -1,5 +1,6 @@
 package com.blisko.app.ui.components
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -9,6 +10,7 @@ import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -19,13 +21,17 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon as M3Icon
 import androidx.compose.material3.Text as M3Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -37,6 +43,9 @@ import com.blisko.app.ui.design.DsCard
 import com.blisko.app.ui.design.DsSwitch
 import com.blisko.app.ui.theme.AppIcons
 import com.blisko.app.ui.theme.AppTheme
+import com.blisko.app.util.decodeAvatarBitmap
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 val AvatarPalette = listOf(
     Color(0xFF6750A4),
@@ -62,9 +71,13 @@ fun Avatar(
     size: Dp = 44.dp,
     modifier: Modifier = Modifier,
     online: Boolean? = null,
+    imageData: String = "",
 ) {
     val bg = AvatarPalette[((colorIndex % AvatarPalette.size) + AvatarPalette.size) % AvatarPalette.size]
     val initials = remember(name) { initialsOf(name) }
+    val bitmap by produceState<ImageBitmap?>(initialValue = null, imageData) {
+        value = if (imageData.isEmpty()) null else withContext(Dispatchers.Default) { decodeAvatarBitmap(imageData) }
+    }
     Box(modifier = modifier.size(size)) {
         Box(
             modifier = Modifier
@@ -73,13 +86,23 @@ fun Avatar(
                 .background(bg),
             contentAlignment = Alignment.Center,
         ) {
-            M3Text(
-                text = initials,
-                color = Color.White,
-                fontWeight = FontWeight.SemiBold,
-                fontSize = (size.value * 0.36f).sp,
-                maxLines = 1,
-            )
+            val bmp = bitmap
+            if (bmp != null) {
+                Image(
+                    bitmap = bmp,
+                    contentDescription = name,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize().clip(CircleShape),
+                )
+            } else {
+                M3Text(
+                    text = initials,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = (size.value * 0.36f).sp,
+                    maxLines = 1,
+                )
+            }
         }
         if (online != null) {
             val dot = maxOf(11.dp, size * 0.28f)

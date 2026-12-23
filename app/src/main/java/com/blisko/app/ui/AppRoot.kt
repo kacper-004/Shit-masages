@@ -26,11 +26,7 @@ fun BliskoApp(controller: AppController) {
 
     BliskoTheme(settings = settings) {
         if (profile == null) {
-            OnboardingScreen(
-                onRegister = { name, method, identifier, status, avatarColor ->
-                    controller.register(name, method, identifier, status, avatarColor)
-                },
-            )
+            OnboardingScreen(controller = controller)
         } else {
             val peerId = openChat
             if (peerId == null) {

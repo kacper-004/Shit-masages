@@ -10,6 +10,9 @@ const net = require('net');
 const os = require('os');
 const dgram = require('dgram');
 const http = require('http');
+const crypto = require('crypto');
+const fs = require('fs');
+const path = require('path');
 
 const APP = 'blisko';
 const args = process.argv.slice(2);
@@ -39,7 +42,199 @@ function send(socket, obj) {
   }
 }
 function peerInfo(c) {
-  return { id: c.id, name: c.name, status: c.status, avatar: c.avatar };
+  return { id: c.id, name: c.name, status: c.status, avatar: c.avatar, avatarImg: c.avatarImg || '' };
+}
+
+// ---------- konta (prawdziwe logowanie) ----------
+
+const ACCOUNTS_FILE = path.join(__dirname, 'accounts.json');
+const MAX_AVATAR_CHARS = 200000;
+
+function loadAccounts() {
+  try {
+    const arr = JSON.parse(fs.readFileSync(ACCOUNTS_FILE, 'utf8'));
+    const out = new Map();
+    if (Array.isArray(arr)) {
+      for (const acc of arr) {
+        if (acc && acc.id && acc.identifier) out.set(accountKey(acc.method, acc.identifier), acc);
+      }
+    }
+    return out;
+  } catch (e) {
+    return new Map();
+  }
+}
+function saveAccounts() {
+  try {
+    fs.writeFileSync(ACCOUNTS_FILE, JSON.stringify([...accounts.values()], null, 2));
+  } catch (e) {
+    /* ignore */
+  }
+}
+function accountKey(method, identifier) {
+  const raw = String(identifier || '').trim();
+  if (method === 'PHONE') return 'p:' + raw.replace(/\D/g, '');
+  return 'e:' + raw.toLowerCase();
+}
+function findAccount(identifier) {
+  const raw = String(identifier || '').trim();
+  if (!raw) return null;
+  if (raw.includes('@')) return accounts.get('e:' + raw.toLowerCase()) || null;
+  const digits = raw.replace(/\D/g, '');
+  return accounts.get('p:' + digits) || accounts.get('e:' + raw.toLowerCase()) || null;
+}
+function hashPassword(password, salt) {
+  return crypto.scryptSync(String(password), salt, 32).toString('hex');
+}
+function validIdentifier(method, identifier) {
+  const id = String(identifier || '').trim();
+  if (method === 'PHONE') return id.replace(/\D/g, '').length >= 9;
+  return /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(id);
+}
+function newToken(acc) {
+  const token = crypto.randomBytes(24).toString('hex');
+  acc.tokens = Array.isArray(acc.tokens) ? acc.tokens : [];
+  acc.tokens.push(token);
+  if (acc.tokens.length > 8) acc.tokens = acc.tokens.slice(-8);
+  return token;
+}
+function authPayload(acc, token) {
+  return {
+    app: APP,
+    t: 'auth',
+    ok: true,
+    id: acc.id,
+    name: acc.name,
+    method: acc.method,
+    identifier: acc.identifier,
+    status: acc.status || '',
+    avatar: Number(acc.avatar || 0),
+    avatarImg: acc.avatarImg || '',
+    token,
+  };
+}
+function failAuth(socket, error) {
+  send(socket, { app: APP, t: 'error', error, fatal: true });
+  try {
+    socket.end();
+  } catch (e) {
+    /* ignore */
+  }
+}
+
+let accounts = loadAccounts();
+
+function attachClient(socket, acc, key) {
+  const id = acc.id;
+  const old = clients.get(id);
+  if (old && old.socket !== socket) {
+    try {
+      old.socket.destroy();
+    } catch (e) {
+      /* ignore */
+    }
+  }
+  const client = {
+    id,
+    name: acc.name || 'Nieznany',
+    status: acc.status || '',
+    avatar: Number(acc.avatar || 0),
+    avatarImg: acc.avatarImg || '',
+    socket,
+    accountKey: key,
+  };
+  clients.set(id, client);
+  log('login', client.name, '(' + id.slice(0, 8) + ')', '| online:', clients.size);
+  send(socket, {
+    app: APP,
+    t: 'peers',
+    list: [...clients.values()].filter((c) => c.id !== id).map(peerInfo),
+  });
+  broadcast({ app: APP, t: 'peer', peer: peerInfo(client) }, id);
+  const queued = pending.get(id);
+  if (queued && queued.length) {
+    pending.delete(id);
+    queued.forEach((m) => send(socket, m));
+    log('delivered', queued.length, 'queued msg(s) to', client.name);
+  }
+  drawPanel();
+  return client;
+}
+
+function handleAuth(socket, o) {
+  if (PASSWORD && String(o.sp || '') !== PASSWORD) {
+    failAuth(socket, 'Nieprawidłowe hasło serwera');
+    return null;
+  }
+  const mode = String(o.mode || '');
+  const avatarImg = typeof o.avatarImg === 'string' && o.avatarImg.length <= MAX_AVATAR_CHARS ? o.avatarImg : '';
+  if (mode === 'register') {
+    const method = o.method === 'EMAIL' ? 'EMAIL' : 'PHONE';
+    const identifier = String(o.identifier || '').trim();
+    const name = String(o.name || '').trim().slice(0, 40);
+    const pass = String(o.pass || '');
+    if (name.length < 2) return failAuth(socket, 'Podaj imię lub pseudonim (min. 2 znaki)'), null;
+    if (!validIdentifier(method, identifier)) return failAuth(socket, method === 'PHONE' ? 'Podaj poprawny numer telefonu' : 'Podaj poprawny adres e-mail'), null;
+    if (pass.length < 4) return failAuth(socket, 'Hasło musi mieć co najmniej 4 znaki'), null;
+    const key = accountKey(method, identifier);
+    if (accounts.has(key)) return failAuth(socket, 'Konto z tym adresem już istnieje — zaloguj się'), null;
+    const salt = crypto.randomBytes(16).toString('hex');
+    const acc = {
+      id: crypto.randomUUID(),
+      name,
+      method,
+      identifier,
+      salt,
+      hash: hashPassword(pass, salt),
+      status: String(o.status || '').trim().slice(0, 80),
+      avatar: Number(o.avatar || 0),
+      avatarImg,
+      tokens: [],
+      createdAt: Date.now(),
+    };
+    accounts.set(key, acc);
+    const token = newToken(acc);
+    saveAccounts();
+    log('register', name, '(' + identifier + ')');
+    send(socket, authPayload(acc, token));
+    return attachClient(socket, acc, key);
+  }
+  if (mode === 'login') {
+    const acc = findAccount(o.identifier);
+    if (!acc) return failAuth(socket, 'Nie znaleziono konta — zarejestruj się'), null;
+    if (hashPassword(o.pass, acc.salt) !== acc.hash) return failAuth(socket, 'Nieprawidłowe hasło'), null;
+    const token = newToken(acc);
+    saveAccounts();
+    send(socket, authPayload(acc, token));
+    return attachClient(socket, acc, accountKey(acc.method, acc.identifier));
+  }
+  if (mode === 'token') {
+    const id = String(o.id || '');
+    const token = String(o.token || '');
+    let key = null;
+    let acc = null;
+    for (const [k, a] of accounts) {
+      if (a.id === id) {
+        key = k;
+        acc = a;
+        break;
+      }
+    }
+    if (!acc || !Array.isArray(acc.tokens) || !acc.tokens.includes(token)) {
+      failAuth(socket, 'Sesja wygasła — zaloguj się ponownie');
+      return null;
+    }
+    const nm = String(o.name || '').trim();
+    if (nm.length >= 2) acc.name = nm.slice(0, 40);
+    acc.status = String(o.status || '').slice(0, 80);
+    acc.avatar = Number(o.avatar || 0);
+    if (typeof o.avatarImg === 'string' && o.avatarImg.length <= MAX_AVATAR_CHARS) acc.avatarImg = o.avatarImg;
+    saveAccounts();
+    send(socket, authPayload(acc, token));
+    return attachClient(socket, acc, key);
+  }
+  failAuth(socket, 'Nieznany tryb logowania');
+  return null;
 }
 function broadcast(obj, exceptId) {
   for (const [id, c] of clients) {
@@ -68,6 +263,7 @@ function handleLine(client, line) {
         from: client.id,
         name: client.name,
         avatar: client.avatar,
+        avatarImg: client.avatarImg || '',
         text: String(o.text == null ? '' : o.text),
         ts: Number(o.ts) || Date.now(),
       };
@@ -120,6 +316,38 @@ function handleLine(client, line) {
     case 'ping':
       send(client.socket, { app: APP, t: 'pong' });
       break;
+    case 'profile': {
+      const nm = String(o.name || client.name || 'Nieznany').trim();
+      if (nm.length >= 2) client.name = nm.slice(0, 40);
+      client.status = String(o.status || '').slice(0, 80);
+      client.avatar = Number(o.avatar || 0);
+      if (typeof o.avatarImg === 'string' && o.avatarImg.length <= MAX_AVATAR_CHARS) client.avatarImg = o.avatarImg;
+      const acc = client.accountKey ? accounts.get(client.accountKey) : null;
+      if (acc) {
+        acc.name = client.name;
+        acc.status = client.status;
+        acc.avatar = client.avatar;
+        acc.avatarImg = client.avatarImg || '';
+        saveAccounts();
+      }
+      broadcast({ app: APP, t: 'peer', peer: peerInfo(client) }, client.id);
+      send(client.socket, { app: APP, t: 'ok' });
+      break;
+    }
+    case 'logout': {
+      const tok = String(o.token || '');
+      if (tok) {
+        let changed = false;
+        for (const acc of accounts.values()) {
+          if (Array.isArray(acc.tokens) && acc.tokens.includes(tok)) {
+            acc.tokens = acc.tokens.filter((t) => t !== tok);
+            changed = true;
+          }
+        }
+        if (changed) saveAccounts();
+      }
+      break;
+    }
     case 'bye':
       try {
         client.socket.end();
@@ -347,7 +575,7 @@ function drawPanel() {
   if (TTY) process.stdout.write('\x1b[2J\x1b[H');
   out.push('');
   out.push(paint('36;1', '  ┌' + line + '┐'));
-  out.push(paint('36;1', '  │') + '                    ' + paint('36;1', 'B L I S K O') + '  ' + paint('1', 'SERWER') + '               ' + paint('36;1', '│'));
+  out.push(paint('36;1', '  │') + '                    ' + paint('36;1', 'V M E S E G E S') + '  ' + paint('1', 'SERWER') + '           ' + paint('36;1', '│'));
   out.push(paint('36;1', '  ├' + line + '┤'));
   out.push('   Status         ' + paint('32;1', '● DZIAŁA'));
   out.push('   Port TCP       ' + paint('1', String(PORT)));
@@ -395,49 +623,9 @@ const server = net.createServer((socket) => {
         } catch (e) {
           continue;
         }
-        if (!o || o.app !== APP || o.t !== 'login') continue;
-        if (PASSWORD && String(o.password || '') !== PASSWORD) {
-          send(socket, { app: APP, t: 'error', error: 'Nieprawidłowe hasło serwera' });
-          socket.end();
-          return;
-        }
-        const id = String(o.id || '');
-        if (!id) {
-          socket.end();
-          return;
-        }
-        const old = clients.get(id);
-        if (old && old.socket !== socket) {
-          try {
-            old.socket.destroy();
-          } catch (e) {
-            /* ignore */
-          }
-        }
-        client = {
-          id,
-          name: String(o.name || 'Nieznany'),
-          status: String(o.status || ''),
-          avatar: Number(o.avatar || 0),
-          socket,
-        };
-        clients.set(id, client);
-        log('login', client.name, '(' + id.slice(0, 8) + ')', '| online:', clients.size);
-
-        send(socket, {
-          app: APP,
-          t: 'peers',
-          list: [...clients.values()].filter((c) => c.id !== id).map(peerInfo),
-        });
-        broadcast({ app: APP, t: 'peer', peer: peerInfo(client) }, id);
-
-        const queued = pending.get(id);
-        if (queued && queued.length) {
-          pending.delete(id);
-          queued.forEach((m) => send(socket, m));
-          log('delivered', queued.length, 'queued msg(s) to', client.name);
-        }
-        drawPanel();
+        if (!o || o.app !== APP || o.t !== 'auth') continue;
+        const attached = handleAuth(socket, o);
+        if (attached) client = attached;
       } else {
         handleLine(client, line);
       }

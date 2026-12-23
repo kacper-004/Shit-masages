@@ -106,7 +106,7 @@ fun ChatsScreen(
                     EmptyState(
                         icon = AppIcons.Chat,
                         title = "Cisza jak w bibliotece",
-                        description = "Gdy ktoś w Twojej sieci Wi-Fi zacznie pisać, rozmowa pojawi się tutaj. Sprawdź zakładkę Blisko, aby znaleźć urządzenia w pobliżu.",
+                        description = "Gdy ktoś z Twojego serwera zacznie pisać, rozmowa pojawi się tutaj. Sprawdź zakładkę Osoby, aby zobaczyć, kto jest online.",
                     )
                 }
                 item {
@@ -115,10 +115,10 @@ fun ChatsScreen(
                         contentAlignment = Alignment.Center,
                     ) {
                         DsButton(
-                            text = "Znajdź urządzenia",
+                            text = "Zobacz osoby",
                             onClick = onGoNearby,
                             style = DsButtonStyle.TONAL,
-                            icon = AppIcons.Wifi,
+                            icon = AppIcons.Person,
                         )
                     }
                 }
@@ -189,7 +189,7 @@ private fun ChatRow(
         contentPadding = PaddingValues(horizontal = 14.dp, vertical = if (compact) 8.dp else 12.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Avatar(name = chat.peerName, colorIndex = chat.peerAvatar, size = if (compact) 40.dp else 48.dp)
+            Avatar(name = chat.peerName, colorIndex = chat.peerAvatar, size = if (compact) 40.dp else 48.dp, imageData = chat.peerAvatarData)
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {

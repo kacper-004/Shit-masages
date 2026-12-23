@@ -28,7 +28,10 @@ import com.blisko.app.net.SelfInfo
 import com.blisko.app.net.ServerLink
 import com.blisko.app.net.ServerPeer
 import com.blisko.app.net.Wire
+import com.blisko.app.net.serverAccountAuth
+import com.blisko.app.net.serverLogoutFire
 import com.blisko.app.util.Feedback
+import com.blisko.app.util.compressAvatar
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -97,36 +100,102 @@ class AppController(private val app: Application) {
 
     // ---------- account ----------
 
-    fun register(name: String, method: AuthMethod, identifier: String, status: String, avatarColor: Int) {
-        val profile = UserProfile(
-            id = UUID.randomUUID().toString(),
-            name = name.trim(),
-            method = method,
+    suspend fun prepareAvatar(uri: Uri): String? = withContext(Dispatchers.IO) {
+        compressAvatar(app, uri)
+    }
+
+    suspend fun registerAccount(
+        name: String,
+        method: AuthMethod,
+        identifier: String,
+        password: String,
+        status: String,
+        avatarColor: Int,
+        avatarData: String,
+    ): String? = withContext(Dispatchers.IO) {
+        val s = _settings.value
+        val out = serverAccountAuth(
+            host = s.serverHost,
+            port = s.serverPort,
+            mode = "register",
             identifier = identifier.trim(),
+            password = password,
+            name = name.trim(),
+            method = method.name,
             status = status.trim(),
-            avatarColor = avatarColor.coerceIn(0, 7),
+            avatar = avatarColor.coerceIn(0, 7),
+            avatarData = avatarData,
+            serverPassword = s.serverPassword,
+        )
+        if (out.error != null) return@withContext out.error
+        if (out.id.isEmpty() || out.token.isEmpty()) return@withContext "Nieprawidłowa odpowiedź serwera"
+        val profile = UserProfile(
+            id = out.id,
+            name = out.name.ifEmpty { name.trim() },
+            method = runCatching { AuthMethod.valueOf(out.method) }.getOrDefault(method),
+            identifier = out.identifier.ifEmpty { identifier.trim() },
+            status = out.status,
+            avatarColor = out.avatar.coerceIn(0, 7),
             createdAt = System.currentTimeMillis(),
+            avatarData = out.avatarData.ifEmpty { avatarData },
+            token = out.token,
         )
         _profile.value = profile
         persistProfile()
         start()
+        null
     }
 
-    fun updateProfile(name: String, status: String, avatarColor: Int) {
+    suspend fun loginAccount(identifier: String, password: String): String? = withContext(Dispatchers.IO) {
+        val s = _settings.value
+        val out = serverAccountAuth(
+            host = s.serverHost,
+            port = s.serverPort,
+            mode = "login",
+            identifier = identifier.trim(),
+            password = password,
+            serverPassword = s.serverPassword,
+        )
+        if (out.error != null) return@withContext out.error
+        if (out.id.isEmpty() || out.token.isEmpty()) return@withContext "Nieprawidłowa odpowiedź serwera"
+        val profile = UserProfile(
+            id = out.id,
+            name = out.name.ifEmpty { "Ja" },
+            method = runCatching { AuthMethod.valueOf(out.method) }.getOrDefault(AuthMethod.PHONE),
+            identifier = out.identifier.ifEmpty { identifier.trim() },
+            status = out.status,
+            avatarColor = out.avatar.coerceIn(0, 7),
+            createdAt = System.currentTimeMillis(),
+            avatarData = out.avatarData,
+            token = out.token,
+        )
+        _profile.value = profile
+        persistProfile()
+        start()
+        null
+    }
+
+    fun updateProfile(name: String, status: String, avatarColor: Int, avatarData: String) {
         val p = _profile.value ?: return
-        val updated = p.copy(name = name.trim().ifEmpty { p.name }, status = status.trim(), avatarColor = avatarColor.coerceIn(0, 7))
+        val updated = p.copy(
+            name = name.trim().ifEmpty { p.name },
+            status = status.trim(),
+            avatarColor = avatarColor.coerceIn(0, 7),
+            avatarData = avatarData,
+        )
         if (updated == p) return
         _profile.value = updated
         persistProfile()
-        if (_settings.value.connMode == ConnMode.SERVER) {
-            if (started) restartServerLink()
-        } else {
-            discovery?.probe()
-        }
+        if (started) serverLink?.sendProfile(Wire.profileUpdate(selfInfo()))
     }
 
     fun logout() {
+        val p = _profile.value
+        val s = _settings.value
         stop()
+        if (p != null && p.token.isNotEmpty()) {
+            scope.launch { serverLogoutFire(s.serverHost, s.serverPort, p.token) }
+        }
         _profile.value = null
         _chats.value = emptyMap()
         _peers.value = emptyMap()
@@ -152,8 +221,6 @@ class AppController(private val app: Application) {
         if (!started) return
         if (transportChanged(old, new)) {
             applyTransport()
-        } else if (old.discoverable != new.discoverable && new.connMode == ConnMode.LAN) {
-            if (new.discoverable) discovery?.start() else discovery?.stop()
         }
     }
 
@@ -177,7 +244,7 @@ class AppController(private val app: Application) {
     private fun selfInfo(): SelfInfo {
         val p = _profile.value
         return if (p == null) SelfInfo("", "", "", 0)
-        else SelfInfo(p.id, p.name, p.status, p.avatarColor, Wire.TCP_PORT)
+        else SelfInfo(p.id, p.name, p.status, p.avatarColor, Wire.TCP_PORT, p.avatarData)
     }
 
     private fun start() {
@@ -187,57 +254,33 @@ class AppController(private val app: Application) {
         applyTransport()
         tickerJob?.cancel()
         tickerJob = scope.launch {
-            var tick = 0
             while (isActive && started) {
                 delay(2000)
-                tick++
                 expirePeers()
                 expireTyping()
                 refreshLocalIps()
-                if (_settings.value.connMode == ConnMode.SERVER) {
-                    serverLink?.sendPing()
-                } else if (tick % 5 == 0) {
-                    settings.value.manualPeers.forEach { pingManual(it) }
-                }
+                serverLink?.sendPing()
             }
         }
     }
 
     private fun applyTransport() {
-        val s = _settings.value
-        if (s.connMode == ConnMode.SERVER) {
-            discovery?.stop()
-            discovery = null
-            messenger?.stop()
-            messenger = null
-            _net.update {
-                it.copy(
-                    discoveryRunning = false,
-                    discoveryError = null,
-                    serverRunning = false,
-                    serverError = null,
-                )
-            }
-            _peers.value = emptyMap()
-            _typing.value = emptySet()
-            typingSince.clear()
-            restartServerLink()
-        } else {
-            serverLink?.stop()
-            serverLink = null
-            _net.update { it.copy(linkConnected = false, linkError = null) }
-            _peers.value = emptyMap()
-            _typing.value = emptySet()
-            typingSince.clear()
-            if (messenger == null) {
-                messenger = LanMessenger(scope, ::selfInfo, ::onNetEvent, ::onServerState).also { it.start() }
-            }
-            if (discovery == null) {
-                discovery = LanDiscovery(app, scope, ::selfInfo, ::onPeer, ::onBye, ::onDiscoveryState)
-            }
-            if (s.discoverable) discovery?.start() else discovery?.stop()
-            s.manualPeers.forEach { pingManual(it) }
+        discovery?.stop()
+        discovery = null
+        messenger?.stop()
+        messenger = null
+        _net.update {
+            it.copy(
+                discoveryRunning = false,
+                discoveryError = null,
+                serverRunning = false,
+                serverError = null,
+            )
         }
+        _peers.value = emptyMap()
+        _typing.value = emptySet()
+        typingSince.clear()
+        restartServerLink()
     }
 
     private fun restartServerLink() {
@@ -247,7 +290,8 @@ class AppController(private val app: Application) {
             self = ::selfInfo,
             host = { _settings.value.serverHost },
             port = { _settings.value.serverPort },
-            password = { _settings.value.serverPassword },
+            serverPassword = { _settings.value.serverPassword },
+            token = { _profile.value?.token.orEmpty() },
             onEvent = ::onNetEvent,
             onPeers = ::onServerPeers,
             onPeer = ::onServerPeer,
@@ -274,12 +318,7 @@ class AppController(private val app: Application) {
     }
 
     fun refreshNetwork() {
-        if (_settings.value.connMode == ConnMode.SERVER) {
-            restartServerLink()
-        } else {
-            discovery?.probe()
-            settings.value.manualPeers.forEach { pingManual(it) }
-        }
+        restartServerLink()
         refreshLocalIps()
     }
 
@@ -321,7 +360,7 @@ class AppController(private val app: Application) {
             }
             map + (d.id to peer)
         }
-        updateChatMeta(d.id, d.name, d.status, d.avatar, d.ip, d.tcpPort)
+        updateChatMeta(d.id, d.name, d.status, d.avatar, d.avatarData, d.ip, d.tcpPort)
     }
 
     private fun onBye(id: String) {
@@ -336,7 +375,7 @@ class AppController(private val app: Application) {
 
     private fun onLinkState(connected: Boolean, error: String?) {
         _net.update { it.copy(linkConnected = connected, linkError = error) }
-        if (!connected && _settings.value.connMode == ConnMode.SERVER) {
+        if (!connected) {
             _peers.update { map ->
                 map.mapValues { (_, p) -> if (p.online) p.copy(online = false) else p }
             }
@@ -351,13 +390,13 @@ class AppController(private val app: Application) {
         val out = LinkedHashMap<String, Peer>()
         for (sp in list) {
             if (sp.id.isEmpty()) continue
-            out[sp.id] = Peer(sp.id, sp.name, sp.status, sp.avatar, host, 0, now, online = true)
+            out[sp.id] = Peer(sp.id, sp.name, sp.status, sp.avatar, host, 0, now, online = true, avatarData = sp.avatarData)
         }
         for ((id, p) in _peers.value) {
             if (!out.containsKey(id)) out[id] = p.copy(online = false)
         }
         _peers.value = out
-        list.forEach { updateChatMeta(it.id, it.name, it.status, it.avatar, host, 0) }
+        list.forEach { updateChatMeta(it.id, it.name, it.status, it.avatar, it.avatarData, host, 0) }
     }
 
     private fun onServerPeer(sp: ServerPeer) {
@@ -372,12 +411,13 @@ class AppController(private val app: Application) {
                 name = sp.name,
                 status = sp.status,
                 avatarColor = sp.avatar,
+                avatarData = sp.avatarData,
                 lastSeen = now,
                 online = true,
-            ) ?: Peer(sp.id, sp.name, sp.status, sp.avatar, host, 0, now, online = true)
+            ) ?: Peer(sp.id, sp.name, sp.status, sp.avatar, host, 0, now, online = true, avatarData = sp.avatarData)
             map + (sp.id to peer)
         }
-        updateChatMeta(sp.id, sp.name, sp.status, sp.avatar, host, 0)
+        updateChatMeta(sp.id, sp.name, sp.status, sp.avatar, sp.avatarData, host, 0)
     }
 
     private fun onServerBye(id: String) {
@@ -389,25 +429,7 @@ class AppController(private val app: Application) {
     }
 
     private fun expirePeers() {
-        if (_settings.value.connMode == ConnMode.SERVER) return
-        val now = System.currentTimeMillis()
-        val chats = _chats.value
-        var changed = false
-        val out = LinkedHashMap<String, Peer>()
-        for ((id, p) in _peers.value) {
-            var np = p
-            if (p.online && now - p.lastSeen > ONLINE_TIMEOUT_MS) {
-                np = p.copy(online = false)
-                changed = true
-            }
-            val keep = np.online || np.manual || chats.containsKey(id)
-            if (!keep && now - np.lastSeen > FORGET_MS) {
-                changed = true
-                continue
-            }
-            out[id] = np
-        }
-        if (changed) _peers.value = out
+        return
     }
 
     // ---------- manual peers ----------
@@ -428,13 +450,14 @@ class AppController(private val app: Application) {
             name = info.name,
             status = info.status,
             avatarColor = info.avatar,
+            avatarData = info.avatarData,
             ip = ip,
             port = info.tcpPort,
             lastSeen = now,
             online = true,
-        ) ?: Peer(info.id, info.name, info.status, info.avatar, ip, info.tcpPort, now, online = true, manual = true)
+        ) ?: Peer(info.id, info.name, info.status, info.avatar, ip, info.tcpPort, now, online = true, manual = true, avatarData = info.avatarData)
         _peers.update { map -> map + (info.id to peer) }
-        updateChatMeta(info.id, info.name, info.status, info.avatar, ip, info.tcpPort)
+        updateChatMeta(info.id, info.name, info.status, info.avatar, info.avatarData, ip, info.tcpPort)
         return peer
     }
 
@@ -455,14 +478,15 @@ class AppController(private val app: Application) {
                     name = info.name,
                     status = info.status,
                     avatarColor = info.avatar,
+                    avatarData = info.avatarData,
                     ip = addr.ip,
                     port = info.tcpPort,
                     lastSeen = now,
                     online = true,
-                ) ?: Peer(info.id, info.name, info.status, info.avatar, addr.ip, info.tcpPort, now, online = true, manual = true)
+                ) ?: Peer(info.id, info.name, info.status, info.avatar, addr.ip, info.tcpPort, now, online = true, manual = true, avatarData = info.avatarData)
                 map + (info.id to peer)
             }
-            updateChatMeta(info.id, info.name, info.status, info.avatar, addr.ip, info.tcpPort)
+            updateChatMeta(info.id, info.name, info.status, info.avatar, info.avatarData, addr.ip, info.tcpPort)
         }
     }
 
@@ -480,6 +504,7 @@ class AppController(private val app: Application) {
                     peerIp = peer.ip,
                     peerPort = peer.port,
                     messages = emptyList(),
+                    peerAvatarData = peer.avatarData,
                 )
                 )
             persistChats()
@@ -490,6 +515,7 @@ class AppController(private val app: Application) {
                 peerAvatar = peer.avatarColor,
                 peerIp = peer.ip.ifEmpty { existing.peerIp },
                 peerPort = peer.port,
+                peerAvatarData = peer.avatarData.ifEmpty { existing.peerAvatarData },
             )
             if (fresh != existing) {
                 _chats.value = _chats.value + (peer.id to fresh)
@@ -509,7 +535,7 @@ class AppController(private val app: Application) {
         persistChats()
     }
 
-    private fun updateChatMeta(id: String, name: String, status: String, avatar: Int, ip: String, port: Int) {
+    private fun updateChatMeta(id: String, name: String, status: String, avatar: Int, avatarData: String, ip: String, port: Int) {
         val c = _chats.value[id] ?: return
         val nc = c.copy(
             peerName = name.ifEmpty { c.peerName },
@@ -517,6 +543,7 @@ class AppController(private val app: Application) {
             peerAvatar = avatar,
             peerIp = ip.ifEmpty { c.peerIp },
             peerPort = if (port > 0) port else c.peerPort,
+            peerAvatarData = avatarData.ifEmpty { c.peerAvatarData },
         )
         if (nc != c) {
             _chats.value = _chats.value + (id to nc)
@@ -715,22 +742,10 @@ class AppController(private val app: Application) {
 
     private fun deliverPayload(peerId: String, ip: String, port: Int, msg: ChatMessage, payload: String) {
         scope.launch {
-            val server = _settings.value.connMode == ConnMode.SERVER
-            var ok = if (server) {
-                serverLink?.sendMessage(payload, msg.id) ?: false
-            } else {
-                messenger?.sendMessage(ip, port, payload) ?: false
-            }
+            var ok = serverLink?.sendMessage(payload, msg.id) ?: false
             if (!ok) {
                 delay(900)
-                ok = if (server) {
-                    serverLink?.sendMessage(payload, msg.id) ?: false
-                } else {
-                    val fresh = _chats.value[peerId]
-                    if (fresh != null) {
-                        messenger?.sendMessage(fresh.peerIp, fresh.peerPort, payload) ?: false
-                    } else false
-                }
+                ok = serverLink?.sendMessage(payload, msg.id) ?: false
             }
             setMessageStatus(peerId, msg.id, if (ok) MessageStatus.DELIVERED else MessageStatus.FAILED)
         }
@@ -788,13 +803,7 @@ class AppController(private val app: Application) {
         persistChats()
         if (_settings.value.readReceipts) {
             val payload = Wire.read(unread.map { it.id })
-            val ip = updated.peerIp
-            val port = updated.peerPort
-            if (_settings.value.connMode == ConnMode.SERVER) {
-                serverLink?.sendRead(payload)
-            } else {
-                scope.launch { messenger?.sendRead(ip, port, payload) }
-            }
+            serverLink?.sendRead(payload)
         }
     }
 
@@ -813,13 +822,7 @@ class AppController(private val app: Application) {
         }
         typingSent[peerId] = typing to now
         val payload = Wire.typing(me.id, typing, peerId)
-        val ip = chat.peerIp
-        val port = chat.peerPort
-        if (_settings.value.connMode == ConnMode.SERVER) {
-            serverLink?.sendTyping(payload)
-        } else {
-            scope.launch { messenger?.sendTyping(ip, port, payload) }
-        }
+        serverLink?.sendTyping(payload)
     }
 
     private fun onRemoteTyping(from: String, on: Boolean) {
@@ -903,6 +906,7 @@ class AppController(private val app: Application) {
         val fresh = existing?.copy(
             peerName = m.name.ifEmpty { existing.peerName },
             peerAvatar = m.avatar,
+            peerAvatarData = m.avatarData.ifEmpty { existing.peerAvatarData },
             peerIp = m.ip.ifEmpty { existing.peerIp },
             peerPort = tcpPort,
             messages = existing.messages + msg,
@@ -914,6 +918,7 @@ class AppController(private val app: Application) {
             peerIp = m.ip,
             peerPort = tcpPort,
             messages = listOf(msg),
+            peerAvatarData = m.avatarData,
         )
         _chats.value = _chats.value + (m.from to fresh)
         persistChats()
@@ -923,11 +928,12 @@ class AppController(private val app: Application) {
             val peer = p?.copy(
                 name = m.name.ifEmpty { p.name },
                 avatarColor = m.avatar,
+                avatarData = m.avatarData.ifEmpty { p.avatarData },
                 ip = m.ip.ifEmpty { p.ip },
                 port = tcpPort,
                 lastSeen = now,
                 online = true,
-            ) ?: Peer(m.from, m.name.ifEmpty { "Nieznany" }, "", m.avatar, m.ip, tcpPort, now, online = true)
+            ) ?: Peer(m.from, m.name.ifEmpty { "Nieznany" }, "", m.avatar, m.ip, tcpPort, now, online = true, avatarData = m.avatarData)
             map + (m.from to peer)
         }
         clearTyping(m.from)
@@ -969,7 +975,13 @@ class AppController(private val app: Application) {
         if (!profileFile.exists()) return null
         val o = JSONObject(profileFile.readText())
         val p = JsonCodec.profileFromJson(o)
-        if (p.id.isEmpty()) null else p
+        if (p.id.isEmpty()) return null
+        if (p.token.isEmpty()) {
+            runCatching { profileFile.delete() }
+            runCatching { chatsFile.delete() }
+            return null
+        }
+        p
     }.getOrNull()
 
     private fun loadSettings(): AppSettings = runCatching {
