@@ -4,7 +4,7 @@ Vmeseges to aplikacja na Androida w stylu Messengera. Rozmowy zawsze idą przez 
 
 ## Funkcje
 
-- **Zdalny serwer (relay)** — aplikacja zawsze łączy się z serwerem Vmeseges (laptop / VPS / Tailscale), żeby pisać z dowolnego miejsca. Wiadomości do offline'owych odbiorców czekają w kolejce na serwerze.
+- **Zdalny serwer (relay) — hub + węzły brzegowe** — aplikacja sama mierzy opóźnienia i łączy się z najbliższym dostępnym węzłem (albo z wybranym ręcznie). Wszystkie węzły przekazują ruch do jednego centralnego huba, więc **konto i rozmowy są wspólne** i możesz pisać z dowolnego miejsca na świecie. Wiadomości do offline'owych odbiorców czekają w kolejce na serwerze.
 - **Prawdziwe konta na serwerze** — rejestracja numerem telefonu lub adresem e-mail z hasłem (na serwerze trzymany jest tylko hash scrypt), nazwą wyświetlaną, statusem, kolorem lub **zdjęciem awatara z galerii** (wspólnym dla wszystkich). Token sesji pozwala wracać bez ponownego logowania.
 - **Dwa systemy designu** — przełącznik Material 3 Expressive ↔ MIUIX w ustawieniach; każdy ekran i komponent dostosowuje się do wybranego stylu.
 - **Motywy i kolory** — jasny / ciemny / systemowy, 12 palet (indygo, błękit, turkus, zieleń, mech, bursztyn, pomarańcz, róża, fuksja, fiolet, grafit…), dynamiczne kolory Material You (Android 12+), czarny AMOLED.
@@ -12,7 +12,7 @@ Vmeseges to aplikacja na Androida w stylu Messengera. Rozmowy zawsze idą przez 
 - **Szklany, „blurowy" interfejs** — pływający, półprzezroczysty pasek nawigacji typu pill z rozmytym tłem i miękkie rozmyte plamy kolorów w tle ekranów (onboarding, czaty, czat).
 - **Ustawienia czatu** — kompaktowa lista, format 24 h, wskaźnik pisania, potwierdzenia odczytu, wysyłanie Enterem, odznaki nieprzeczytanych.
 - **Powiadomienia** — dźwięk i wibracja przy nowej wiadomości.
-- **Sieć** — adres i port serwera, status połączenia, hasło serwera.
+- **Sieć** — wybór węzła (automatycznie najbliższy / lista z opóźnieniami ms / własny adres), status połączenia, hasło serwera.
 - **Czat** — statusy wiadomości (wysyłanie / wysłano / dostarczono / przeczytano / błąd), wskaźnik „pisze…”, stany online/offline, usuwanie rozmów.
 - **Załączniki** — zdjęcia (miniatura w bańce, pełny ekran po dotknięciu), **wiadomości głosowe nagrywane od razu w aplikacji** (mikrofon, falowanie, odtwarzanie), pliki (z nazwą i rozmiarem, otwierane w systemowej aplikacji) oraz panel emoji (do 12 MB na załącznik).
 
@@ -20,9 +20,10 @@ Vmeseges to aplikacja na Androida w stylu Messengera. Rozmowy zawsze idą przez 
 
 | Mechanizm | Port | Opis |
 | --- | --- | --- |
-| Serwer relay | TCP `42102` | Aplikacje łączą się z serwerem, który uwierzytelnia konta i przekazuje wiadomości, odczyty i „pisze…”. |
+| Hub (serwer główny) | TCP `42102` | Konta, kolejki offline, routing wiadomości. Jedno źródło prawdy dla wszystkich. |
+| Węzeł brzegowy (edge) | TCP `42102` (lub inny) | Lekki proxy TCP przekazujące ruch do huba — stawiasz go w kilku regionach, a aplikacja wybiera najbliższy. |
 
-Protokół jest tekstowy (JSON): `auth` (rejestracja / logowanie / token), `profile`, `logout`, `peers`, `peer`, `msg`, `ack`, `read`, `typing`, `ping`, `pong`, `error`.
+Protokół jest tekstowy (JSON): `auth` (rejestracja / logowanie / token), `profile`, `logout`, `peers`, `peer`, `msg`, `ack`, `read`, `typing`, `ping`, `pong`, `error`. Przed zalogowaniem serwer odpowiada też na `ping`/`info` wiadomością `pong` z nazwą węzła i liczbą osób online — na tym opiera się pomiar opóźnień w pickerze.
 
 ## Serwer relay
 
@@ -38,9 +39,35 @@ node server/blisko-server.js --port 42102 --password moje-haslo --verbose
 
 Po starcie serwer wypisze swoje adresy IPv4 w sieci, np. `192.168.1.10:42102`.
 
-W aplikacji: na ekranie logowania/rejestracji rozwiń **Serwer** i wpisz adres + port (oraz hasło serwera, jeśli ustawione). Później zmienisz to w **Ustawienia → Sieć → Serwer**. Wszyscy z tym samym adresem serwera widzą się na zakładce **Osoby**.
+### Węzły brzegowe (star: hub + edge)
 
-Domyślny adres serwera jest wpisany w jednym miejscu — stała `DEFAULT_SERVER_HOST` w `app/src/main/java/com/blisko/app/data/Models.kt`. Zmień ją (np. na adres VPS lub tunelu) i wypchnij, żeby wszystkie nowe instalacje łączyły się automatycznie; użytkownik nadal może nadpisać adres w Ustawieniach.
+Hub to zwykły `blisko-server.js` (konta, wiadomości, offline queue). Węzeł brzegowy to `server/blisko-edge.js` — zero zależności, sam tuneluje TCP do huba:
+
+```bash
+node server/blisko-edge.js --port 42102 --hub hub.example.com:42102 --name "Warszawa"
+# albo: start-edge.bat --port 42102 --hub hub.example.com:42102 --name Warszawa
+# zmienne środowiskowe: EDGE_PORT, EDGE_HUB, EDGE_NAME
+```
+
+Na VPS w kilku lokalizacjach uruchamiasz hub (raz) i po jednym edge'u na region. Wszystkie węzły widzą to samo konto, więc użytkownik z Polski i z Azji rozmawia ze sobą, każdy przez swój najbliższy węzeł. Hub nadal jest pojedynczym punktem awarii — na produkcji warto trzymać go na VPS z systemd i kopią `accounts.json`.
+
+### Katalog węzłów (`servers.json`)
+
+Lista węzłów jest w repozytorium w pliku **`servers.json`** (korzeń repo). Aplikacja pobiera ją przy starcie i przy każdym odświeżaniu (z cache, gdy offline). Format:
+
+```json
+{
+  "endpoints": [
+    { "id": "hub", "name": "Serwer główny", "region": "Polska", "host": "hub.example.com", "port": 42102, "hub": true },
+    { "id": "waw", "name": "Warszawa", "region": "Europa", "host": "waw.example.com", "port": 42102 },
+    { "id": "sgp", "name": "Singapur", "region": "Azja", "host": "sgp.example.com", "port": 42102 }
+  ]
+}
+```
+
+Dopóki nie masz własnego VPS, wpisz w `servers.json` i w stałej `DEFAULT_SERVER_HOST` (`app/src/main/java/com/blisko/app/data/Models.kt`) adres swojego huba (laptop + tunel `ngrok tcp 42102` też zadziała). Po zmianie w `servers.json` na `main` użytkownicy zobaczą nowe węzły po odświeżeniu.
+
+W aplikacji: na ekranie logowania/rejestracji rozwiń **Serwer** — domyślnie wybrane jest **Automatycznie (najbliższy)** (aplikacja pinguje wszystkie węzły i wybiera najszybszy, z awaryjnym przełączaniem gdy obecny padnie). Możesz też wybrać konkretny węzeł z listy (widać opóźnienie w ms) albo **Własny serwer** (adres + port). To samo w **Ustawienia → Sieć → Serwer**. Wszyscy na tym samym koncie/hubie widzą się na zakładce **Osoby**.
 
 - **Ta sama sieć Wi-Fi:** podaj lokalny adres IP laptopa (np. `192.168.1.10`).
 - **Przez internet:** serwer sam próbuje otworzyć port na routerze przez UPnP i wypisuje wtedy `ZDALNY ADRES` — jeśli router pokaże publiczny IP, wpisz go w aplikacji i działa wszędzie. Gdy UPnP nie zadziała lub router jest za CGNAT (podwójny NAT), użyj tunelu: `ngrok tcp 42102` albo Tailscale, i podaj adres tunelu.
@@ -83,7 +110,9 @@ app/src/main/java/com/blisko/app/
 │   └── screens/            # Logowanie/Rejestracja, Czaty, Osoby, Ustawienia, Czat
 └── util/                   # formatowanie czasu, dźwięk/wibracja
 server/
-└── blisko-server.js        # serwer relay (Node.js, zero zależności)
+├── blisko-server.js        # hub relay (konta, wiadomości, kolejki) — Node.js, zero zależności
+└── blisko-edge.js          # węzeł brzegowy (proxy TCP do huba) — Node.js, zero zależności
+servers.json                # katalog węzłów pobierany przez aplikację
 ```
 
 ## Uprawnienia

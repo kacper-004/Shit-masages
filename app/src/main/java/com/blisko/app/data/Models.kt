@@ -100,6 +100,8 @@ data class AppSettings(
     val time24h: Boolean = true,
     val showUnreadBadge: Boolean = true,
     val connMode: ConnMode = ConnMode.SERVER,
+    val serverAuto: Boolean = true,
+    val serverEndpointId: String = "",
     val serverHost: String = DEFAULT_SERVER_HOST,
     val serverPort: Int = 42102,
     val serverPassword: String = "",
@@ -167,6 +169,8 @@ data class NetState(
     val serverError: String? = null,
     val linkConnected: Boolean = false,
     val linkError: String? = null,
+    val activeEndpointName: String = "",
+    val activeLatencyMs: Long = -1L,
 )
 
 val AvatarColorCount = 8

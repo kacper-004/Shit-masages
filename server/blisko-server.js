@@ -22,6 +22,8 @@ function arg(name, fallback) {
 }
 const PORT = parseInt(arg('port', process.env.BLISKO_PORT || '42102'), 10);
 const PASSWORD = arg('password', process.env.BLISKO_PASSWORD || '');
+const SERVER_NAME = arg('name', process.env.BLISKO_NAME || 'Serwer główny');
+const SERVER_REGION = arg('region', process.env.BLISKO_REGION || 'Globalny');
 const VERBOSE = args.includes('--verbose');
 const TTY = !!process.stdout.isTTY;
 
@@ -314,7 +316,7 @@ function handleLine(client, line) {
       break;
     }
     case 'ping':
-      send(client.socket, { app: APP, t: 'pong' });
+      send(client.socket, { app: APP, t: 'pong', name: SERVER_NAME, region: SERVER_REGION, hub: true, online: clients.size });
       break;
     case 'profile': {
       const nm = String(o.name || client.name || 'Nieznany').trim();
@@ -578,6 +580,7 @@ function drawPanel() {
   out.push(paint('36;1', '  │') + '                    ' + paint('36;1', 'V M E S E G E S') + '  ' + paint('1', 'SERWER') + '           ' + paint('36;1', '│'));
   out.push(paint('36;1', '  ├' + line + '┤'));
   out.push('   Status         ' + paint('32;1', '● DZIAŁA'));
+  out.push('   Węzeł          ' + paint('1', SERVER_NAME + (SERVER_REGION ? ' • ' + SERVER_REGION : '')));
   out.push('   Port TCP       ' + paint('1', String(PORT)));
   out.push('   Hasło          ' + (PASSWORD ? paint('32', 'ustawione') : paint('2', 'brak')));
   out.push('   Adres w Wi-Fi  ' + (lan ? paint('1', lan.address + ':' + PORT) : paint('2', 'brak sieci')));
@@ -623,7 +626,12 @@ const server = net.createServer((socket) => {
         } catch (e) {
           continue;
         }
-        if (!o || o.app !== APP || o.t !== 'auth') continue;
+        if (!o || o.app !== APP) continue;
+        if (o.t === 'ping' || o.t === 'info') {
+          send(socket, { app: APP, t: 'pong', name: SERVER_NAME, region: SERVER_REGION, hub: true, online: clients.size });
+          continue;
+        }
+        if (o.t !== 'auth') continue;
         const attached = handleAuth(socket, o);
         if (attached) client = attached;
       } else {

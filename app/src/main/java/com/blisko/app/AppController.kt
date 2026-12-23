@@ -19,12 +19,14 @@ import com.blisko.app.data.NetState
 import com.blisko.app.data.Peer
 import com.blisko.app.data.UserProfile
 import com.blisko.app.net.DiscoveredPeer
+import com.blisko.app.net.Endpoints
 import com.blisko.app.net.LanDiscovery
 import com.blisko.app.net.LanMessenger
 import com.blisko.app.net.NetEvent
 import com.blisko.app.net.NetInfo
 import com.blisko.app.net.PongInfo
 import com.blisko.app.net.SelfInfo
+import com.blisko.app.net.ServerEndpoint
 import com.blisko.app.net.ServerLink
 import com.blisko.app.net.ServerPeer
 import com.blisko.app.net.Wire
@@ -37,6 +39,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -85,6 +90,18 @@ class AppController(private val app: Application) {
     private val _manualProbing = MutableStateFlow(false)
     val manualProbing: StateFlow<Boolean> = _manualProbing.asStateFlow()
 
+    private val _endpoints = MutableStateFlow(Endpoints.readCache(app.filesDir) ?: Endpoints.builtIn)
+    val endpoints: StateFlow<List<ServerEndpoint>> = _endpoints.asStateFlow()
+
+    private val _endpointPings = MutableStateFlow<Map<String, Long?>>(emptyMap())
+    val endpointPings: StateFlow<Map<String, Long?>> = _endpointPings.asStateFlow()
+
+    private val _endpointProbing = MutableStateFlow(false)
+    val endpointProbing: StateFlow<Boolean> = _endpointProbing.asStateFlow()
+
+    private var probeJob: Job? = null
+    private var lastProbeAt = 0L
+
     private var discovery: LanDiscovery? = null
     private var messenger: LanMessenger? = null
     private var serverLink: ServerLink? = null
@@ -114,9 +131,10 @@ class AppController(private val app: Application) {
         avatarData: String,
     ): String? = withContext(Dispatchers.IO) {
         val s = _settings.value
+        val (host, port) = resolveAuthServer()
         val out = serverAccountAuth(
-            host = s.serverHost,
-            port = s.serverPort,
+            host = host,
+            port = port,
             mode = "register",
             identifier = identifier.trim(),
             password = password,
@@ -147,14 +165,14 @@ class AppController(private val app: Application) {
     }
 
     suspend fun loginAccount(identifier: String, password: String): String? = withContext(Dispatchers.IO) {
-        val s = _settings.value
+        val (host, port) = resolveAuthServer()
         val out = serverAccountAuth(
-            host = s.serverHost,
-            port = s.serverPort,
+            host = host,
+            port = port,
             mode = "login",
             identifier = identifier.trim(),
             password = password,
-            serverPassword = s.serverPassword,
+            serverPassword = _settings.value.serverPassword,
         )
         if (out.error != null) return@withContext out.error
         if (out.id.isEmpty() || out.token.isEmpty()) return@withContext "Nieprawidłowa odpowiedź serwera"
@@ -222,6 +240,7 @@ class AppController(private val app: Application) {
         if (transportChanged(old, new)) {
             applyTransport()
         }
+        if (!old.serverAuto && new.serverAuto) refreshEndpoints()
     }
 
     fun resetSettings() {
@@ -230,14 +249,63 @@ class AppController(private val app: Application) {
         persistScope.launch {
             runCatching { settingsFile.writeText(JsonCodec.settingsToJson(new).toString()) }
         }
-        if (started) applyTransport()
+        if (started) {
+            applyTransport()
+            refreshEndpoints()
+        }
     }
 
     private fun transportChanged(a: AppSettings, b: AppSettings): Boolean =
         a.connMode != b.connMode ||
+            a.serverAuto != b.serverAuto ||
             a.serverHost != b.serverHost ||
             a.serverPort != b.serverPort ||
             a.serverPassword != b.serverPassword
+
+    // ---------- katalog serwerów (hub + węzły) ----------
+
+    fun refreshEndpoints() {
+        if (probeJob?.isActive == true) return
+        probeJob = scope.launch {
+            _endpointProbing.value = true
+            try {
+                val dir = Endpoints.loadDirectory(app.filesDir)
+                _endpoints.value = dir
+                val best = probeAll(dir)
+                val s = _settings.value
+                if (s.serverAuto && best != null &&
+                    (s.serverHost != best.host || s.serverPort != best.port || s.serverEndpointId != best.id)
+                ) {
+                    updateSettings { it.copy(serverHost = best.host, serverPort = best.port, serverEndpointId = best.id) }
+                }
+            } finally {
+                _endpointProbing.value = false
+            }
+        }
+    }
+
+    private suspend fun probeAll(list: List<ServerEndpoint> = _endpoints.value): ServerEndpoint? = coroutineScope {
+        val eps = list.ifEmpty { Endpoints.builtIn }
+        if (_endpoints.value.isEmpty()) _endpoints.value = eps
+        val results = eps.map { ep -> async { ep to Endpoints.probe(ep) } }.awaitAll()
+        _endpointPings.value = results.associate { it.first.id to it.second }
+        lastProbeAt = System.currentTimeMillis()
+        results.filter { it.second != null }.minByOrNull { it.second ?: Long.MAX_VALUE }?.first
+    }
+
+    private suspend fun resolveAuthServer(): Pair<String, Int> {
+        val s = _settings.value
+        if (!s.serverAuto) return s.serverHost to s.serverPort
+        val best = probeAll()
+        if (best != null) {
+            val cur = _settings.value
+            if (cur.serverAuto && (cur.serverHost != best.host || cur.serverPort != best.port || cur.serverEndpointId != best.id)) {
+                updateSettings { it.copy(serverHost = best.host, serverPort = best.port, serverEndpointId = best.id) }
+            }
+            return best.host to best.port
+        }
+        return _settings.value.serverHost to _settings.value.serverPort
+    }
 
     // ---------- networking lifecycle ----------
 
@@ -252,6 +320,7 @@ class AppController(private val app: Application) {
         started = true
         refreshLocalIps()
         applyTransport()
+        refreshEndpoints()
         tickerJob?.cancel()
         tickerJob = scope.launch {
             while (isActive && started) {
@@ -306,6 +375,9 @@ class AppController(private val app: Application) {
         started = false
         tickerJob?.cancel()
         tickerJob = null
+        probeJob?.cancel()
+        probeJob = null
+        _endpointProbing.value = false
         discovery?.stop()
         discovery = null
         messenger?.stop()
@@ -320,6 +392,7 @@ class AppController(private val app: Application) {
     fun refreshNetwork() {
         restartServerLink()
         refreshLocalIps()
+        refreshEndpoints()
     }
 
     fun toggleDiscoverable(on: Boolean) {
@@ -374,13 +447,33 @@ class AppController(private val app: Application) {
     // ---------- server relay callbacks ----------
 
     private fun onLinkState(connected: Boolean, error: String?) {
-        _net.update { it.copy(linkConnected = connected, linkError = error) }
+        val s = _settings.value
+        val ep = _endpoints.value.firstOrNull { it.host == s.serverHost && it.port == s.serverPort }
+        val ping = ep?.let { _endpointPings.value[it.id] } ?: -1L
+        _net.update {
+            it.copy(
+                linkConnected = connected,
+                linkError = error,
+                activeEndpointName = ep?.name ?: "",
+                activeLatencyMs = ping,
+            )
+        }
         if (!connected) {
             _peers.update { map ->
                 map.mapValues { (_, p) -> if (p.online) p.copy(online = false) else p }
             }
             _typing.value = emptySet()
             typingSince.clear()
+            if (s.serverAuto) {
+                val now = System.currentTimeMillis()
+                if (now - lastProbeAt > 12000) {
+                    lastProbeAt = now
+                    scope.launch {
+                        delay(1500)
+                        if (started && _settings.value.serverAuto && !_net.value.linkConnected) refreshEndpoints()
+                    }
+                }
+            }
         }
     }
 

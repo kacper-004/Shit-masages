@@ -1,0 +1,12 @@
+{
+  "endpoints": [
+    {
+      "id": "hub",
+      "name": "Serwer główny",
+      "region": "Globalny",
+      "host": "192.168.0.10",
+      "port": 42102,
+      "hub": true
+    }
+  ]
+}

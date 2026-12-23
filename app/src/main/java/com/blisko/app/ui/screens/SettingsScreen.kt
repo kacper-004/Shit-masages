@@ -3,6 +3,12 @@ package com.blisko.app.ui.screens
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,17 +23,22 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon as M3Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,6 +71,7 @@ import com.blisko.app.ui.components.AvatarPalette
 import com.blisko.app.ui.components.ColorChoice
 import com.blisko.app.ui.components.RowDivider
 import com.blisko.app.ui.components.ScreenHeader
+import com.blisko.app.ui.components.ServerPickerList
 import com.blisko.app.ui.components.SettingClickRow
 import com.blisko.app.ui.components.SettingRow
 import com.blisko.app.ui.components.SettingSwitchRow
@@ -391,8 +403,12 @@ fun SettingsScreen(
                 SettingsSection(title = "Sieć") {
                     SettingClickRow(
                         title = "Serwer",
-                        subtitle = if (settings.serverHost.isBlank()) "Nie ustawiono — dotknij, aby skonfigurować"
-                        else "${settings.serverHost}:${settings.serverPort}",
+                        subtitle = when {
+                            settings.serverAuto -> "Automatycznie — najbliższy węzeł" +
+                                (net.activeEndpointName.takeIf { it.isNotEmpty() }?.let { " ($it)" } ?: "")
+                            settings.serverHost.isBlank() -> "Nie ustawiono — dotknij, aby skonfigurować"
+                            else -> "${settings.serverHost}:${settings.serverPort}"
+                        },
                         leadingIcon = AppIcons.Bolt,
                         onClick = { showServerConfig = true },
                     )
@@ -400,7 +416,11 @@ fun SettingsScreen(
                     SettingRow(
                         title = "Status połączenia",
                         subtitle = when {
-                            net.linkConnected -> "Połączono z serwerem"
+                            net.linkConnected -> buildString {
+                                append("Połączono")
+                                if (net.activeEndpointName.isNotEmpty()) append(" • ${net.activeEndpointName}")
+                                if (net.activeLatencyMs >= 0) append(" • ${net.activeLatencyMs} ms")
+                            }
                             net.linkError != null -> net.linkError
                             else -> "Łączenie..."
                         },
@@ -514,86 +534,143 @@ fun SettingsScreen(
     )
 
     if (showServerConfig) {
-        ServerConfigDialog(
-            host = settings.serverHost,
-            port = settings.serverPort,
-            password = settings.serverPassword,
-            onSave = { h, p, pw ->
-                controller.updateSettings { it.copy(serverHost = h, serverPort = p, serverPassword = pw) }
-                showServerConfig = false
-            },
+        ServerPickerDialog(
+            controller = controller,
+            settings = settings,
             onDismiss = { showServerConfig = false },
         )
     }
 }
 
 @Composable
-private fun ServerConfigDialog(
-    host: String,
-    port: Int,
-    password: String,
-    onSave: (String, Int, String) -> Unit,
+private fun ServerPickerDialog(
+    controller: AppController,
+    settings: AppSettings,
     onDismiss: () -> Unit,
 ) {
-    var hostText by rememberSaveable { mutableStateOf(host) }
-    var portText by rememberSaveable { mutableStateOf(port.toString()) }
-    var passwordText by rememberSaveable { mutableStateOf(password) }
+    val endpoints by controller.endpoints.collectAsState()
+    val pings by controller.endpointPings.collectAsState()
+    val probing by controller.endpointProbing.collectAsState()
+    var showCustom by remember { mutableStateOf(!settings.serverAuto && settings.serverEndpointId.isEmpty()) }
+    var hostText by rememberSaveable { mutableStateOf(settings.serverHost) }
+    var portText by rememberSaveable { mutableStateOf(settings.serverPort.toString()) }
+    var passwordText by rememberSaveable { mutableStateOf(settings.serverPassword) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(Unit) { controller.refreshEndpoints() }
 
     DsDialog(
         show = true,
         title = "Serwer Vmeseges",
-        text = "Wpisz adres komputera, na którym działa blisko-server.js, oraz port i hasło (jeśli ustawione na serwerze).",
+        text = "Wybierz najbliższy węzeł automatycznie lub wskaż konkretny. Wszystkie węzły prowadzą do tego samego konta.",
         confirmText = "Zapisz",
         dismissText = "Anuluj",
         onConfirm = {
             val cleanHost = hostText.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
             val cleanPort = portText.trim().toIntOrNull()
             when {
-                cleanHost.isEmpty() || cleanHost.any { it.isWhitespace() } ->
+                showCustom && (cleanHost.isEmpty() || cleanHost.any { it.isWhitespace() }) ->
                     error = "Podaj adres serwera, np. 192.168.1.10"
-                cleanPort == null || cleanPort !in 1024..65535 ->
+                showCustom && (cleanPort == null || cleanPort !in 1024..65535) ->
                     error = "Port musi być liczbą z zakresu 1024–65535"
-                else -> onSave(cleanHost, cleanPort, passwordText)
+                else -> {
+                    controller.updateSettings { s ->
+                        if (showCustom) {
+                            s.copy(
+                                serverAuto = false,
+                                serverEndpointId = "",
+                                serverHost = cleanHost,
+                                serverPort = cleanPort ?: Wire.SERVER_PORT,
+                                serverPassword = passwordText,
+                            )
+                        } else {
+                            s.copy(serverPassword = passwordText)
+                        }
+                    }
+                    onDismiss()
+                }
             }
         },
         onDismiss = onDismiss,
         extraContent = {
-            Spacer(Modifier.height(8.dp))
-            DsTextField(
-                value = hostText,
-                onValueChange = { hostText = it; error = null },
-                placeholder = "Adres serwera, np. 192.168.1.10",
-                leadingIcon = AppIcons.Bolt,
-                modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
-            )
-            Spacer(Modifier.height(8.dp))
-            DsTextField(
-                value = portText,
-                onValueChange = { portText = it.filter { ch -> ch.isDigit() }.take(5); error = null },
-                placeholder = "Port (domyślnie ${Wire.SERVER_PORT})",
-                leadingIcon = AppIcons.Wifi,
-                modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
-            )
-            Spacer(Modifier.height(8.dp))
-            DsTextField(
-                value = passwordText,
-                onValueChange = { passwordText = it; error = null },
-                placeholder = "Hasło serwera (opcjonalnie)",
-                leadingIcon = AppIcons.Lock,
-                modifier = Modifier.fillMaxWidth(),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
-            )
-            val err = error
-            if (err != null) {
-                AppText(
-                    text = err,
-                    style = AppTextStyle.CAPTION,
-                    color = AppTheme.colors.error,
-                    modifier = Modifier.padding(top = 8.dp),
+            Column(modifier = Modifier.heightIn(max = 380.dp).verticalScroll(rememberScrollState())) {
+                ServerPickerList(
+                    endpoints = endpoints,
+                    pings = pings,
+                    probing = probing,
+                    autoSelected = settings.serverAuto,
+                    selectedEndpointId = settings.serverEndpointId,
+                    customSelected = showCustom,
+                    onSelectAuto = {
+                        showCustom = false
+                        error = null
+                        controller.updateSettings { it.copy(serverAuto = true) }
+                        controller.refreshEndpoints()
+                    },
+                    onSelectEndpoint = { ep ->
+                        showCustom = false
+                        error = null
+                        controller.updateSettings {
+                            it.copy(
+                                serverAuto = false,
+                                serverEndpointId = ep.id,
+                                serverHost = ep.host,
+                                serverPort = ep.port,
+                            )
+                        }
+                    },
+                    onSelectCustom = {
+                        showCustom = true
+                        error = null
+                        hostText = settings.serverHost
+                        portText = settings.serverPort.toString()
+                    },
+                    onRefresh = { controller.refreshEndpoints() },
                 )
+                AnimatedVisibility(
+                    visible = showCustom,
+                    enter = expandVertically(animationSpec = tween(220)) + fadeIn(tween(200)),
+                    exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(tween(120)),
+                ) {
+                    Column {
+                        Spacer(Modifier.height(8.dp))
+                        DsTextField(
+                            value = hostText,
+                            onValueChange = { hostText = it; error = null },
+                            placeholder = "Adres serwera, np. 192.168.1.10",
+                            leadingIcon = AppIcons.Bolt,
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        DsTextField(
+                            value = portText,
+                            onValueChange = { portText = it.filter { ch -> ch.isDigit() }.take(5); error = null },
+                            placeholder = "Port (domyślnie ${Wire.SERVER_PORT})",
+                            leadingIcon = AppIcons.Wifi,
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+                        )
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                DsTextField(
+                    value = passwordText,
+                    onValueChange = { passwordText = it; error = null },
+                    placeholder = "Hasło serwera (opcjonalnie)",
+                    leadingIcon = AppIcons.Lock,
+                    modifier = Modifier.fillMaxWidth(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+                )
+                val err = error
+                if (err != null) {
+                    AppText(
+                        text = err,
+                        style = AppTextStyle.CAPTION,
+                        color = AppTheme.colors.error,
+                        modifier = Modifier.padding(top = 8.dp),
+                    )
+                }
             }
         },
     )

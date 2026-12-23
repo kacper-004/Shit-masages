@@ -46,6 +46,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon as M3Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -75,6 +76,7 @@ import com.blisko.app.ui.components.Avatar
 import com.blisko.app.ui.components.AvatarPalette
 import com.blisko.app.ui.components.BlurredBlobs
 import com.blisko.app.ui.components.ColorChoice
+import com.blisko.app.ui.components.ServerPickerList
 import com.blisko.app.ui.design.AppText
 import com.blisko.app.ui.design.AppTextStyle
 import com.blisko.app.ui.design.DsButton
@@ -108,10 +110,18 @@ fun OnboardingScreen(controller: AppController) {
     var busy by rememberSaveable { mutableStateOf(false) }
     var busyAvatar by rememberSaveable { mutableStateOf(false) }
     var error by rememberSaveable { mutableStateOf<String?>(null) }
-    var serverText by rememberSaveable { mutableStateOf(settings.serverHost) }
-    var portText by rememberSaveable { mutableStateOf(settings.serverPort.toString()) }
+    val endpoints by controller.endpoints.collectAsState()
+    val pings by controller.endpointPings.collectAsState()
+    val probing by controller.endpointProbing.collectAsState()
+    var customHost by rememberSaveable { mutableStateOf(settings.serverHost) }
+    var customPort by rememberSaveable { mutableStateOf(settings.serverPort.toString()) }
+    var customError by rememberSaveable { mutableStateOf<String?>(null) }
+    var showCustom by rememberSaveable { mutableStateOf(false) }
     var showServer by rememberSaveable { mutableStateOf(false) }
     val scroll = rememberScrollState()
+    LaunchedEffect(Unit) {
+        if (pings.isEmpty()) controller.refreshEndpoints()
+    }
     val animations = LocalUiConfig.current.animations
     val logoFloat: Float
     if (animations) {
@@ -164,11 +174,21 @@ fun OnboardingScreen(controller: AppController) {
         return null
     }
 
-    fun serverValid(): Boolean {
-        val cleanHost = serverText.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
-        val cleanPort = portText.trim().toIntOrNull()
-        return cleanHost.isNotEmpty() && cleanHost.none { it.isWhitespace() } &&
-            cleanPort != null && cleanPort in 1024..65535
+    fun applyCustom(): String? {
+        val cleanHost = customHost.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
+        val cleanPort = customPort.trim().toIntOrNull()
+        return when {
+            cleanHost.isEmpty() || cleanHost.any { it.isWhitespace() } ->
+                "Podaj adres serwera, np. 192.168.1.10 lub domena"
+            cleanPort == null || cleanPort !in 1024..65535 ->
+                "Port musi być liczbą z zakresu 1024–65535"
+            else -> {
+                controller.updateSettings {
+                    it.copy(serverAuto = false, serverEndpointId = "", serverHost = cleanHost, serverPort = cleanPort)
+                }
+                null
+            }
+        }
     }
 
     fun submit() {
@@ -178,16 +198,19 @@ fun OnboardingScreen(controller: AppController) {
             error = problem
             return
         }
-        if (!serverValid()) {
-            showServer = true
-            error = "Uzupełnij poprawny adres i port serwera"
-            return
+        val cur = controller.settings.value
+        if (!cur.serverAuto && cur.serverEndpointId.isEmpty()) {
+            val customProblem = applyCustom()
+            if (customProblem != null) {
+                showServer = true
+                showCustom = true
+                customError = customProblem
+                error = customProblem
+                return
+            }
         }
         error = null
         busy = true
-        val cleanHost = serverText.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
-        val cleanPort = portText.trim().toIntOrNull() ?: Wire.SERVER_PORT
-        controller.updateSettings { it.copy(serverHost = cleanHost, serverPort = cleanPort) }
         scope.launch {
             val result = if (isRegister) {
                 controller.registerAccount(
@@ -259,12 +282,12 @@ fun OnboardingScreen(controller: AppController) {
                         .shadow(
                             elevation = 14.dp,
                             shape = RoundedCornerShape(19.dp),
-                            ambientColor = Color(0xFF0A84FF).copy(alpha = 0.45f),
-                            spotColor = Color(0xFF6B4DFF).copy(alpha = 0.55f),
+                            ambientColor = Color(0xFFE11D48).copy(alpha = 0.45f),
+                            spotColor = Color(0xFF8F1236).copy(alpha = 0.6f),
                         )
                         .size(58.dp)
                         .clip(RoundedCornerShape(19.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xFF0A84FF), Color(0xFF6B4DFF))))
+                        .background(Brush.linearGradient(listOf(Color(0xFF15090D), Color(0xFF8F1236))))
                         .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(19.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
@@ -525,6 +548,15 @@ fun OnboardingScreen(controller: AppController) {
 
             Spacer(Modifier.height(14.dp))
 
+            val activeEp = endpoints.firstOrNull { it.host == settings.serverHost && it.port == settings.serverPort }
+            val serverSummary = when {
+                settings.serverAuto -> {
+                    val ping = activeEp?.let { pings[it.id] }
+                    "Auto — ${activeEp?.name ?: "najbliższy serwer"}" + (ping?.let { " • $it ms" } ?: "")
+                }
+                activeEp != null -> activeEp.name + (pings[activeEp.id]?.let { " • $it ms" } ?: "")
+                else -> "Własny — ${settings.serverHost.ifBlank { "nie ustawiono" }}:${settings.serverPort}"
+            }
             DsCard(
                 modifier = Modifier.fillMaxWidth(),
                 contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
@@ -553,10 +585,11 @@ fun OnboardingScreen(controller: AppController) {
                     Column(modifier = Modifier.weight(1f)) {
                         AppText(text = "Serwer", style = AppTextStyle.BODY)
                         AppText(
-                            text = if (serverText.isBlank()) "Nie ustawiono — dotknij, aby podać adres"
-                            else "${serverText.trim()}:${portText.trim()}",
+                            text = serverSummary,
                             style = AppTextStyle.CAPTION,
                             color = colors.onSurfaceVariant,
+                            maxLines = 2,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                         )
                     }
                     AppText(
@@ -573,23 +606,87 @@ fun OnboardingScreen(controller: AppController) {
                     exit = shrinkVertically(animationSpec = tween(200)) + fadeOut(tween(120)),
                 ) {
                     Column {
-                        Spacer(Modifier.height(10.dp))
-                        DsTextField(
-                            value = serverText,
-                            onValueChange = { serverText = it; error = null },
-                            placeholder = "Adres serwera, np. 192.168.1.10 lub domena",
-                            leadingIcon = AppIcons.Bolt,
-                            modifier = Modifier.fillMaxWidth(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
-                        )
                         Spacer(Modifier.height(8.dp))
-                        DsTextField(
-                            value = portText,
-                            onValueChange = { portText = it.filter { ch -> ch.isDigit() }.take(5); error = null },
-                            placeholder = "Port (domyślnie ${Wire.SERVER_PORT})",
-                            leadingIcon = AppIcons.Wifi,
-                            modifier = Modifier.fillMaxWidth(),
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                        ServerPickerList(
+                            endpoints = endpoints,
+                            pings = pings,
+                            probing = probing,
+                            autoSelected = settings.serverAuto,
+                            selectedEndpointId = settings.serverEndpointId,
+                            customSelected = !settings.serverAuto && settings.serverEndpointId.isEmpty(),
+                            onSelectAuto = {
+                                showCustom = false
+                                customError = null
+                                controller.updateSettings { it.copy(serverAuto = true) }
+                                controller.refreshEndpoints()
+                            },
+                            onSelectEndpoint = { ep ->
+                                showCustom = false
+                                customError = null
+                                controller.updateSettings {
+                                    it.copy(
+                                        serverAuto = false,
+                                        serverEndpointId = ep.id,
+                                        serverHost = ep.host,
+                                        serverPort = ep.port,
+                                    )
+                                }
+                            },
+                            onSelectCustom = {
+                                showCustom = true
+                                customError = null
+                                customHost = settings.serverHost
+                                customPort = settings.serverPort.toString()
+                            },
+                            onRefresh = { controller.refreshEndpoints() },
+                        )
+                        AnimatedVisibility(
+                            visible = showCustom,
+                            enter = expandVertically(animationSpec = tween(220)) + fadeIn(tween(200)),
+                            exit = shrinkVertically(animationSpec = tween(180)) + fadeOut(tween(120)),
+                        ) {
+                            Column {
+                                Spacer(Modifier.height(8.dp))
+                                DsTextField(
+                                    value = customHost,
+                                    onValueChange = { customHost = it; customError = null },
+                                    placeholder = "Adres serwera, np. 192.168.1.10 lub domena",
+                                    leadingIcon = AppIcons.Bolt,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                                )
+                                Spacer(Modifier.height(8.dp))
+                                DsTextField(
+                                    value = customPort,
+                                    onValueChange = { customPort = it.filter { ch -> ch.isDigit() }.take(5); customError = null },
+                                    placeholder = "Port (domyślnie ${Wire.SERVER_PORT})",
+                                    leadingIcon = AppIcons.Wifi,
+                                    modifier = Modifier.fillMaxWidth(),
+                                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                                )
+                                val cErr = customError
+                                if (cErr != null) {
+                                    AppText(
+                                        text = cErr,
+                                        style = AppTextStyle.CAPTION,
+                                        color = colors.error,
+                                        modifier = Modifier.padding(top = 6.dp),
+                                    )
+                                }
+                                Spacer(Modifier.height(8.dp))
+                                DsButton(
+                                    text = "Zastosuj własny serwer",
+                                    onClick = { customError = applyCustom() },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    icon = AppIcons.Check,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(8.dp))
+                        AppText(
+                            text = "Wszystkie węzły prowadzą do tego samego konta — pisz z dowolnego miejsca na świecie.",
+                            style = AppTextStyle.CAPTION,
+                            color = colors.onSurfaceVariant,
                         )
                     }
                 }

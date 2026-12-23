@@ -53,6 +53,8 @@ object JsonCodec {
         .put("time24h", s.time24h)
         .put("showUnreadBadge", s.showUnreadBadge)
         .put("connMode", s.connMode.name)
+        .put("serverAuto", s.serverAuto)
+        .put("serverEndpointId", s.serverEndpointId)
         .put("serverHost", s.serverHost)
         .put("serverPort", s.serverPort)
         .put("serverPassword", s.serverPassword)
@@ -91,6 +93,8 @@ object JsonCodec {
             time24h = o.optBoolean("time24h", d.time24h),
             showUnreadBadge = o.optBoolean("showUnreadBadge", d.showUnreadBadge),
             connMode = ConnMode.SERVER,
+            serverAuto = o.optBoolean("serverAuto", o.optString("serverHost", "").isBlank() || o.optString("serverHost", "") == d.serverHost),
+            serverEndpointId = o.optString("serverEndpointId", ""),
             serverHost = o.optString("serverHost", "").ifBlank { d.serverHost },
             serverPort = o.optInt("serverPort", d.serverPort).coerceIn(1, 65535),
             serverPassword = o.optString("serverPassword", d.serverPassword),

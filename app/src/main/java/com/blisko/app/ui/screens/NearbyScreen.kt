@@ -113,8 +113,13 @@ fun NearbyScreen(
                                 style = AppTextStyle.HEADLINE,
                             )
                             AppText(
-                                text = if (settings.serverHost.isBlank()) "Nie ustawiono adresu serwera"
-                                else "${settings.serverHost}:${settings.serverPort}",
+                                text = when {
+                                    net.activeEndpointName.isNotEmpty() -> net.activeEndpointName +
+                                        (if (net.activeLatencyMs >= 0) " • ${net.activeLatencyMs} ms" else "") +
+                                        " • ${settings.serverHost}:${settings.serverPort}"
+                                    settings.serverHost.isBlank() -> "Nie ustawiono adresu serwera"
+                                    else -> "${settings.serverHost}:${settings.serverPort}"
+                                },
                                 style = AppTextStyle.CAPTION,
                                 color = colors.onSurfaceVariant,
                             )
