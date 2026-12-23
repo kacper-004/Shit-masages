@@ -1,10 +1,11 @@
 # Blisko — komunikator po lokalnym Wi-Fi
 
-Blisko to aplikacja na Androida w stylu Messengera, która działa **bez serwerów i bez internetu** — wiadomości lecą prosto między urządzeniami w tej samej sieci Wi-Fi (LAN). Interfejs można przełączać między **Material 3 Expressive** a **MIUIX (HyperOS)** i dopasować niemal wszystko: motyw, paletę, zaokrąglenia, czcionki, bańki czatu i nie tylko.
+Blisko to aplikacja na Androida w stylu Messengera, która działa **bez chmury** — domyślnie wiadomości lecą prosto między urządzeniami w tej samej sieci Wi-Fi (LAN), a po włączeniu trybu **Serwer** można rozmawiać przez internet, jeśli ktoś uruchomi dołączony lekki serwer relay (`server/blisko-server.js`). Interfejs można przełączać między **Material 3 Expressive** a **MIUIX (HyperOS)** i dopasować niemal wszystko: motyw, paletę, zaokrąglenia, czcionki, bańki czatu i nie tylko.
 
 ## Funkcje
 
 - **Rozmowy w sieci lokalnej (P2P)** — automatyczne wykrywanie urządzeń (UDP broadcast) i bezpośrednia wymiana wiadomości (TCP). Bez chmury, bez konta na serwerze.
+- **Tryb serwera (relay)** — zamiast Wi-Fi można połączyć się z własnym serwerem Blisko (laptop / VPS / Tailscale), żeby pisać z dowolnego miejsca. Wiadomości do offline'owych odbiorców czekają w kolejce na serwerze.
 - **Konto lokalne** — rejestracja numerem telefonu lub adresem e-mail, z nazwą wyświetlaną, statusem i kolorem awatara. Wszystko zapisane tylko na urządzeniu.
 - **Dwa systemy designu** — przełącznik Material 3 Expressive ↔ MIUIX w ustawieniach; każdy ekran i komponent dostosowuje się do wybranego stylu.
 - **Motywy i kolory** — jasny / ciemny / systemowy, 12 palet (indygo, błękit, turkus, zieleń, mech, bursztyn, pomarańcz, róża, fuksja, fiolet, grafit…), dynamiczne kolory Material You (Android 12+), czarny AMOLED.
@@ -12,7 +13,7 @@ Blisko to aplikacja na Androida w stylu Messengera, która działa **bez serwer�
 - **Szklany, „blurowy" interfejs** — pływający, półprzezroczysty pasek nawigacji typu pill z rozmytym tłem i miękkie rozmyte plamy kolorów w tle ekranów (onboarding, czaty, czat).
 - **Ustawienia czatu** — kompaktowa lista, format 24 h, wskaźnik pisania, potwierdzenia odczytu, wysyłanie Enterem, odznaki nieprzeczytanych.
 - **Powiadomienia** — dźwięk i wibracja przy nowej wiadomości.
-- **Sieć** — widoczność w sieci, podgląd adresów IP, status nasłuchu i portu, ręczne dodawanie urządzenia po adresie IP (przydatne, gdy router blokuje broadcast).
+- **Sieć** — przełącznik Wi-Fi (LAN) / Serwer, widoczność w sieci, podgląd adresów IP, status nasłuchu i portu, ręczne dodawanie urządzenia po adresie IP (przydatne, gdy router blokuje broadcast).
 - **Czat** — statusy wiadomości (wysyłanie / wysłano / dostarczono / przeczytano / błąd), wskaźnik „pisze…”, stany online/offline, usuwanie rozmów.
 
 ## Jak to działa
@@ -21,10 +22,30 @@ Blisko to aplikacja na Androida w stylu Messengera, która działa **bez serwer�
 | --- | --- | --- |
 | Wykrywanie | UDP `42100` | Urządzenia rozgłaszają się w sieci (`hello` / `probe` / `bye`) co ~2,5 s. |
 | Wiadomości | TCP `42101` | Bezpośrednie połączenie do drugiego urządzenia: wiadomości, potwierdzenia, odczyty, wskaźnik pisania. |
+| Serwer relay | TCP `42102` | Tryb „Serwer”: aplikacje łączą się z serwerem, który przekazuje wiadomości, odczyty i „pisze…”. |
 
-Protokół jest tekstowy (JSON): `hello`, `probe`, `bye`, `msg`, `ack`, `read`, `typing`, `ping`, `pong`, `ok`.
+Protokół jest tekstowy (JSON): `hello`, `probe`, `bye`, `msg`, `ack`, `read`, `typing`, `ping`, `pong`, `ok` (LAN) oraz `login`, `peers`, `peer`, `msg`, `ack`, `read`, `typing`, `ping`, `pong`, `error` (serwer).
 
-**Wymagania sieci:** oba urządzenia muszą być w tej samej podsiedzi Wi-Fi, a router nie może izolować klientów (AP isolation). Jeśli wykrywanie nie działa, dodaj urządzenie ręcznie przez „Dodaj przez adres IP”.
+**Wymagania sieci:** w trybie LAN oba urządzenia muszą być w tej samej podsiedzi Wi-Fi, a router nie może izolować klientów (AP isolation). Jeśli wykrywanie nie działa, dodaj urządzenie ręcznie przez „Dodaj przez adres IP”.
+
+## Serwer relay (tryb „Serwer”)
+
+Serwer to jeden plik Node.js **bez żadnych zależności** — wystarczy Node 18+.
+
+```bash
+node server/blisko-server.js                          # port 42102, bez hasła
+node server/blisko-server.js --port 42102 --password moje-haslo
+# albo przez zmienne środowiskowe: BLISKO_PORT, BLISKO_PASSWORD
+```
+
+Po starcie serwer wypisze swoje adresy IPv4 w sieci, np. `192.168.1.10:42102`.
+
+W aplikacji: **Ustawienia → Sieć → Sposób łączenia: Serwer**, a potem **Serwer** i wpisz adres + port + hasło (jeśli ustawione). Wszyscy z tym samym adresem serwera widzą się na zakładce **Blisko**.
+
+- **Ta sama sieć Wi-Fi:** podaj lokalny adres IP laptopa (np. `192.168.1.10`).
+- **Przez internet:** na routerze przekieruj port TCP `42102` na laptopa (lub użyj tunelu, np. [Tailscale](https://tailscale.com) albo Cloudflare Tunnel) i podaj zewnętrzny adres / adres tunelu.
+- Wiadomości wysłane do osoby offline czekają w pamięci serwera i są dostarczane, gdy się zaloguje. Serwer nie zapisuje nic na dysku.
+- Serwer ma być włączony cały czas, kiedy chcesz, żeby działał jak „Messenger” — może działać na laptopie, Raspberry Pi albo tanim VPS.
 
 ## Budowanie
 
@@ -60,6 +81,8 @@ app/src/main/java/com/blisko/app/
 │   ├── components/
 │   └── screens/            # Onboarding, Czaty, Blisko, Ustawienia, Czat
 └── util/                   # formatowanie czasu, dźwięk/wibracja
+server/
+└── blisko-server.js        # serwer relay (Node.js, zero zależności)
 ```
 
 ## Uprawnienia

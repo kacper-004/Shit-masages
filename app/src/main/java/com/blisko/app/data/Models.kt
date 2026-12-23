@@ -43,6 +43,11 @@ enum class AuthMethod(val label: String) {
     EMAIL("E-mail"),
 }
 
+enum class ConnMode(val label: String) {
+    LAN("Wi-Fi (LAN)"),
+    SERVER("Serwer"),
+}
+
 enum class MessageStatus {
     SENDING,
     SENT,
@@ -88,6 +93,10 @@ data class AppSettings(
     val readReceipts: Boolean = true,
     val time24h: Boolean = true,
     val showUnreadBadge: Boolean = true,
+    val connMode: ConnMode = ConnMode.LAN,
+    val serverHost: String = "",
+    val serverPort: Int = 42102,
+    val serverPassword: String = "",
 )
 
 data class Peer(
@@ -129,6 +138,8 @@ data class NetState(
     val discoveryError: String? = null,
     val serverRunning: Boolean = false,
     val serverError: String? = null,
+    val linkConnected: Boolean = false,
+    val linkError: String? = null,
 )
 
 val AvatarColorCount = 8

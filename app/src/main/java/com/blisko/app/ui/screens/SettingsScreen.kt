@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon as M3Icon
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -36,6 +37,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.blisko.app.AppController
@@ -43,6 +46,7 @@ import com.blisko.app.BuildConfig
 import com.blisko.app.data.AppSettings
 import com.blisko.app.data.AuthMethod
 import com.blisko.app.data.BubbleStyle
+import com.blisko.app.data.ConnMode
 import com.blisko.app.data.DesignSystem
 import com.blisko.app.data.NetState
 import com.blisko.app.data.PaletteId
@@ -86,6 +90,8 @@ fun SettingsScreen(
     var showEditProfile by remember { mutableStateOf(false) }
     var showLogout by remember { mutableStateOf(false) }
     var showReset by remember { mutableStateOf(false) }
+    var showServerConfig by remember { mutableStateOf(false) }
+    val serverMode = settings.connMode == ConnMode.SERVER
     val canDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
 
     LazyColumn(
@@ -380,35 +386,73 @@ fun SettingsScreen(
         item {
             Column(modifier = Modifier.padding(horizontal = 14.dp)) {
                 SettingsSection(title = "Sieć") {
-                    SettingSwitchRow(
-                        title = "Widoczność w sieci",
-                        subtitle = "Inne urządzenia mogą Cię znaleźć",
-                        checked = settings.discoverable,
-                        onCheckedChange = { controller.toggleDiscoverable(it) },
-                    )
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        AppText(text = "Sposób łączenia", style = AppTextStyle.BODY, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.height(8.dp))
+                        DsSegmented(
+                            options = ConnMode.entries.map { it.label },
+                            selectedIndex = settings.connMode.ordinal,
+                            onSelect = { index ->
+                                controller.updateSettings { it.copy(connMode = ConnMode.entries[index]) }
+                            },
+                        )
+                    }
                     RowDivider()
-                    SettingRow(
-                        title = "Adres IP",
-                        subtitle = if (net.localIps.isEmpty()) "Brak połączenia z Wi-Fi" else net.localIps.joinToString(", "),
-                        leadingIcon = AppIcons.Wifi,
-                    )
-                    RowDivider()
-                    SettingRow(
-                        title = "Porty",
-                        subtitle = "${Wire.TCP_PORT} (wiadomości) • ${Wire.DISCOVERY_PORT} (wykrywanie)",
-                        leadingIcon = AppIcons.Bolt,
-                    )
-                    RowDivider()
-                    SettingRow(
-                        title = "Status nasłuchu",
-                        subtitle = when {
-                            net.serverError != null -> "Błąd serwera: ${net.serverError}"
-                            net.discoveryError != null -> "Błąd wykrywania: ${net.discoveryError}"
-                            net.serverRunning -> "Gotowy na wiadomości" + if (settings.discoverable) " • widoczny w sieci" else ""
-                            else -> "Uruchamianie..."
-                        },
-                        leadingIcon = AppIcons.Info,
-                    )
+                    if (serverMode) {
+                        SettingClickRow(
+                            title = "Serwer",
+                            subtitle = if (settings.serverHost.isBlank()) "Nie ustawiono — dotknij, aby skonfigurować"
+                            else "${settings.serverHost}:${settings.serverPort}",
+                            leadingIcon = AppIcons.Bolt,
+                            onClick = { showServerConfig = true },
+                        )
+                        RowDivider()
+                        SettingRow(
+                            title = "Status połączenia",
+                            subtitle = when {
+                                net.linkConnected -> "Połączono z serwerem"
+                                net.linkError != null -> net.linkError
+                                else -> "Łączenie..."
+                            },
+                            leadingIcon = AppIcons.Info,
+                        )
+                        RowDivider()
+                        SettingRow(
+                            title = "Hasło serwera",
+                            subtitle = if (settings.serverPassword.isBlank()) "Brak" else "Ustawione",
+                            leadingIcon = AppIcons.Lock,
+                        )
+                    } else {
+                        SettingSwitchRow(
+                            title = "Widoczność w sieci",
+                            subtitle = "Inne urządzenia mogą Cię znaleźć",
+                            checked = settings.discoverable,
+                            onCheckedChange = { controller.toggleDiscoverable(it) },
+                        )
+                        RowDivider()
+                        SettingRow(
+                            title = "Adres IP",
+                            subtitle = if (net.localIps.isEmpty()) "Brak połączenia z Wi-Fi" else net.localIps.joinToString(", "),
+                            leadingIcon = AppIcons.Wifi,
+                        )
+                        RowDivider()
+                        SettingRow(
+                            title = "Porty",
+                            subtitle = "${Wire.TCP_PORT} (wiadomości) • ${Wire.DISCOVERY_PORT} (wykrywanie)",
+                            leadingIcon = AppIcons.Bolt,
+                        )
+                        RowDivider()
+                        SettingRow(
+                            title = "Status nasłuchu",
+                            subtitle = when {
+                                net.serverError != null -> "Błąd serwera: ${net.serverError}"
+                                net.discoveryError != null -> "Błąd wykrywania: ${net.discoveryError}"
+                                net.serverRunning -> "Gotowy na wiadomości" + if (settings.discoverable) " • widoczny w sieci" else ""
+                                else -> "Uruchamianie..."
+                            },
+                            leadingIcon = AppIcons.Info,
+                        )
+                    }
                 }
             }
         }
@@ -441,7 +485,7 @@ fun SettingsScreen(
                 SettingsSection(title = "O aplikacji") {
                     SettingRow(
                         title = "Blisko ${BuildConfig.VERSION_NAME}",
-                        subtitle = "Rozmównica LAN bez chmury, kont i reklam",
+                        subtitle = "Rozmównica LAN i serwer relay bez chmury, kont i reklam",
                         leadingIcon = AppIcons.Chat,
                     )
                     RowDivider()
@@ -460,7 +504,7 @@ fun SettingsScreen(
                 }
                 Spacer(Modifier.height(18.dp))
                 AppText(
-                    text = "Bez serwerów, bez chmury, bez kompromisów.",
+                    text = "Twoje rozmowy, Twój serwer. Bez chmury, bez reklam.",
                     style = AppTextStyle.CAPTION,
                     color = colors.onSurfaceVariant,
                     modifier = Modifier.fillMaxWidth(),
@@ -507,6 +551,91 @@ fun SettingsScreen(
             controller.resetSettings()
         },
         onDismiss = { showReset = false },
+    )
+
+    if (showServerConfig) {
+        ServerConfigDialog(
+            host = settings.serverHost,
+            port = settings.serverPort,
+            password = settings.serverPassword,
+            onSave = { h, p, pw ->
+                controller.updateSettings { it.copy(serverHost = h, serverPort = p, serverPassword = pw) }
+                showServerConfig = false
+            },
+            onDismiss = { showServerConfig = false },
+        )
+    }
+}
+
+@Composable
+private fun ServerConfigDialog(
+    host: String,
+    port: Int,
+    password: String,
+    onSave: (String, Int, String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var hostText by rememberSaveable { mutableStateOf(host) }
+    var portText by rememberSaveable { mutableStateOf(port.toString()) }
+    var passwordText by rememberSaveable { mutableStateOf(password) }
+    var error by remember { mutableStateOf<String?>(null) }
+
+    DsDialog(
+        show = true,
+        title = "Serwer Blisko",
+        text = "Wpisz adres komputera, na którym działa blisko-server.js, oraz port i hasło (jeśli ustawione na serwerze).",
+        confirmText = "Zapisz",
+        dismissText = "Anuluj",
+        onConfirm = {
+            val cleanHost = hostText.trim().removePrefix("http://").removePrefix("https://").trimEnd('/')
+            val cleanPort = portText.trim().toIntOrNull()
+            when {
+                cleanHost.isEmpty() || cleanHost.any { it.isWhitespace() } ->
+                    error = "Podaj adres serwera, np. 192.168.1.10"
+                cleanPort == null || cleanPort !in 1024..65535 ->
+                    error = "Port musi być liczbą z zakresu 1024–65535"
+                else -> onSave(cleanHost, cleanPort, passwordText)
+            }
+        },
+        onDismiss = onDismiss,
+        extraContent = {
+            Spacer(Modifier.height(8.dp))
+            DsTextField(
+                value = hostText,
+                onValueChange = { hostText = it; error = null },
+                placeholder = "Adres serwera, np. 192.168.1.10",
+                leadingIcon = AppIcons.Bolt,
+                modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+            )
+            Spacer(Modifier.height(8.dp))
+            DsTextField(
+                value = portText,
+                onValueChange = { portText = it.filter { ch -> ch.isDigit() }.take(5); error = null },
+                placeholder = "Port (domyślnie ${Wire.SERVER_PORT})",
+                leadingIcon = AppIcons.Wifi,
+                modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Next),
+            )
+            Spacer(Modifier.height(8.dp))
+            DsTextField(
+                value = passwordText,
+                onValueChange = { passwordText = it; error = null },
+                placeholder = "Hasło serwera (opcjonalnie)",
+                leadingIcon = AppIcons.Lock,
+                modifier = Modifier.fillMaxWidth(),
+                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
+            )
+            val err = error
+            if (err != null) {
+                AppText(
+                    text = err,
+                    style = AppTextStyle.CAPTION,
+                    color = AppTheme.colors.error,
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+            }
+        },
     )
 }
 

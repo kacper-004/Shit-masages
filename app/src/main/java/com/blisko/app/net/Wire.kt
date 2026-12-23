@@ -32,6 +32,18 @@ object Wire {
     const val APP_TAG = "blisko"
     const val DISCOVERY_PORT = 42100
     const val TCP_PORT = 42101
+    const val SERVER_PORT = 42102
+
+    fun serverLogin(me: SelfInfo, password: String): String =
+        JSONObject()
+            .put("app", APP_TAG)
+            .put("t", "login")
+            .put("id", me.id)
+            .put("name", me.name)
+            .put("status", me.status)
+            .put("avatar", me.avatar)
+            .put("password", password)
+            .toString()
 
     fun hello(me: SelfInfo, reply: Boolean = false): String =
         JSONObject()
@@ -78,8 +90,11 @@ object Wire {
             .put("ids", JSONArray().apply { ids.forEach { put(it) } })
             .toString()
 
-    fun typing(from: String, on: Boolean): String =
-        JSONObject().put("app", APP_TAG).put("t", "typing").put("from", from).put("on", on).toString()
+    fun typing(from: String, on: Boolean, to: String = ""): String {
+        val o = JSONObject().put("app", APP_TAG).put("t", "typing").put("from", from).put("on", on)
+        if (to.isNotEmpty()) o.put("to", to)
+        return o.toString()
+    }
 
     fun ping(): String =
         JSONObject().put("app", APP_TAG).put("t", "ping").toString()

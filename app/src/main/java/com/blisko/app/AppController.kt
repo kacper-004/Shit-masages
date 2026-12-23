@@ -5,6 +5,7 @@ import com.blisko.app.data.AppSettings
 import com.blisko.app.data.AuthMethod
 import com.blisko.app.data.Chat
 import com.blisko.app.data.ChatMessage
+import com.blisko.app.data.ConnMode
 import com.blisko.app.data.JsonCodec
 import com.blisko.app.data.ManualPeer
 import com.blisko.app.data.MessageStatus
@@ -18,6 +19,8 @@ import com.blisko.app.net.NetEvent
 import com.blisko.app.net.NetInfo
 import com.blisko.app.net.PongInfo
 import com.blisko.app.net.SelfInfo
+import com.blisko.app.net.ServerLink
+import com.blisko.app.net.ServerPeer
 import com.blisko.app.net.Wire
 import com.blisko.app.util.Feedback
 import kotlinx.coroutines.CoroutineScope
@@ -74,6 +77,7 @@ class AppController(private val app: Application) {
 
     private var discovery: LanDiscovery? = null
     private var messenger: LanMessenger? = null
+    private var serverLink: ServerLink? = null
     private var tickerJob: Job? = null
     private var started = false
 
@@ -107,7 +111,11 @@ class AppController(private val app: Application) {
         if (updated == p) return
         _profile.value = updated
         persistProfile()
-        discovery?.probe()
+        if (_settings.value.connMode == ConnMode.SERVER) {
+            if (started) restartServerLink()
+        } else {
+            discovery?.probe()
+        }
     }
 
     fun logout() {
@@ -134,22 +142,28 @@ class AppController(private val app: Application) {
         persistScope.launch {
             runCatching { settingsFile.writeText(JsonCodec.settingsToJson(new).toString()) }
         }
-        if (old.discoverable != new.discoverable && started) {
+        if (!started) return
+        if (transportChanged(old, new)) {
+            applyTransport()
+        } else if (old.discoverable != new.discoverable && new.connMode == ConnMode.LAN) {
             if (new.discoverable) discovery?.start() else discovery?.stop()
         }
     }
 
     fun resetSettings() {
         val new = AppSettings()
-        val old = _settings.value
         _settings.value = new
         persistScope.launch {
             runCatching { settingsFile.writeText(JsonCodec.settingsToJson(new).toString()) }
         }
-        if (old.discoverable != new.discoverable && started) {
-            if (new.discoverable) discovery?.start() else discovery?.stop()
-        }
+        if (started) applyTransport()
     }
+
+    private fun transportChanged(a: AppSettings, b: AppSettings): Boolean =
+        a.connMode != b.connMode ||
+            a.serverHost != b.serverHost ||
+            a.serverPort != b.serverPort ||
+            a.serverPassword != b.serverPassword
 
     // ---------- networking lifecycle ----------
 
@@ -162,11 +176,8 @@ class AppController(private val app: Application) {
     private fun start() {
         if (started || _profile.value == null) return
         started = true
-        messenger = LanMessenger(scope, ::selfInfo, ::onNetEvent, ::onServerState).also { it.start() }
-        discovery = LanDiscovery(app, scope, ::selfInfo, ::onPeer, ::onBye, ::onDiscoveryState)
-        if (_settings.value.discoverable) discovery?.start()
         refreshLocalIps()
-        settings.value.manualPeers.forEach { pingManual(it) }
+        applyTransport()
         tickerJob?.cancel()
         tickerJob = scope.launch {
             var tick = 0
@@ -176,11 +187,68 @@ class AppController(private val app: Application) {
                 expirePeers()
                 expireTyping()
                 refreshLocalIps()
-                if (tick % 5 == 0) {
+                if (_settings.value.connMode == ConnMode.SERVER) {
+                    serverLink?.sendPing()
+                } else if (tick % 5 == 0) {
                     settings.value.manualPeers.forEach { pingManual(it) }
                 }
             }
         }
+    }
+
+    private fun applyTransport() {
+        val s = _settings.value
+        if (s.connMode == ConnMode.SERVER) {
+            discovery?.stop()
+            discovery = null
+            messenger?.stop()
+            messenger = null
+            _net.update {
+                it.copy(
+                    discoveryRunning = false,
+                    discoveryError = null,
+                    serverRunning = false,
+                    serverError = null,
+                )
+            }
+            _peers.value = emptyMap()
+            _typing.value = emptySet()
+            typingSince.clear()
+            restartServerLink()
+        } else {
+            serverLink?.stop()
+            serverLink = null
+            _net.update { it.copy(linkConnected = false, linkError = null) }
+            _peers.value = emptyMap()
+            _typing.value = emptySet()
+            typingSince.clear()
+            if (messenger == null) {
+                messenger = LanMessenger(scope, ::selfInfo, ::onNetEvent, ::onServerState).also { it.start() }
+            }
+            if (discovery == null) {
+                discovery = LanDiscovery(app, scope, ::selfInfo, ::onPeer, ::onBye, ::onDiscoveryState)
+            }
+            if (s.discoverable) discovery?.start() else discovery?.stop()
+            s.manualPeers.forEach { pingManual(it) }
+        }
+    }
+
+    private fun restartServerLink() {
+        serverLink?.stop()
+        val link = ServerLink(
+            scope = scope,
+            self = ::selfInfo,
+            host = { _settings.value.serverHost },
+            port = { _settings.value.serverPort },
+            password = { _settings.value.serverPassword },
+            onEvent = ::onNetEvent,
+            onPeers = ::onServerPeers,
+            onPeer = ::onServerPeer,
+            onBye = ::onServerBye,
+            onState = ::onLinkState,
+        )
+        serverLink = link
+        link.start()
     }
 
     private fun stop() {
@@ -191,15 +259,21 @@ class AppController(private val app: Application) {
         discovery = null
         messenger?.stop()
         messenger = null
+        serverLink?.stop()
+        serverLink = null
         _net.value = NetState()
         _typing.value = emptySet()
         typingSince.clear()
     }
 
     fun refreshNetwork() {
-        discovery?.probe()
+        if (_settings.value.connMode == ConnMode.SERVER) {
+            restartServerLink()
+        } else {
+            discovery?.probe()
+            settings.value.manualPeers.forEach { pingManual(it) }
+        }
         refreshLocalIps()
-        settings.value.manualPeers.forEach { pingManual(it) }
     }
 
     fun toggleDiscoverable(on: Boolean) {
@@ -251,7 +325,64 @@ class AppController(private val app: Application) {
         clearTyping(id)
     }
 
+    // ---------- server relay callbacks ----------
+
+    private fun onLinkState(connected: Boolean, error: String?) {
+        _net.update { it.copy(linkConnected = connected, linkError = error) }
+        if (!connected && _settings.value.connMode == ConnMode.SERVER) {
+            _peers.update { map ->
+                map.mapValues { (_, p) -> if (p.online) p.copy(online = false) else p }
+            }
+            _typing.value = emptySet()
+            typingSince.clear()
+        }
+    }
+
+    private fun onServerPeers(list: List<ServerPeer>) {
+        val now = System.currentTimeMillis()
+        val host = _settings.value.serverHost
+        val out = LinkedHashMap<String, Peer>()
+        for (sp in list) {
+            if (sp.id.isEmpty()) continue
+            out[sp.id] = Peer(sp.id, sp.name, sp.status, sp.avatar, host, 0, now, online = true)
+        }
+        for ((id, p) in _peers.value) {
+            if (!out.containsKey(id)) out[id] = p.copy(online = false)
+        }
+        _peers.value = out
+        list.forEach { updateChatMeta(it.id, it.name, it.status, it.avatar, host, 0) }
+    }
+
+    private fun onServerPeer(sp: ServerPeer) {
+        if (sp.id.isEmpty()) return
+        val me = _profile.value
+        if (me != null && sp.id == me.id) return
+        val now = System.currentTimeMillis()
+        val host = _settings.value.serverHost
+        _peers.update { map ->
+            val existing = map[sp.id]
+            val peer = existing?.copy(
+                name = sp.name,
+                status = sp.status,
+                avatarColor = sp.avatar,
+                lastSeen = now,
+                online = true,
+            ) ?: Peer(sp.id, sp.name, sp.status, sp.avatar, host, 0, now, online = true)
+            map + (sp.id to peer)
+        }
+        updateChatMeta(sp.id, sp.name, sp.status, sp.avatar, host, 0)
+    }
+
+    private fun onServerBye(id: String) {
+        _peers.update { map ->
+            val existing = map[id] ?: return@update map
+            map + (id to existing.copy(online = false))
+        }
+        clearTyping(id)
+    }
+
     private fun expirePeers() {
+        if (_settings.value.connMode == ConnMode.SERVER) return
         val now = System.currentTimeMillis()
         val chats = _chats.value
         var changed = false
@@ -404,12 +535,21 @@ class AppController(private val app: Application) {
         notifyTyping(peerId, false)
         val payload = Wire.msg(msg.id, me, peerId, body, msg.timestamp)
         scope.launch {
-            var ok = messenger?.sendMessage(chat.peerIp, chat.peerPort, payload) ?: false
+            val server = _settings.value.connMode == ConnMode.SERVER
+            var ok = if (server) {
+                serverLink?.sendMessage(payload, msg.id) ?: false
+            } else {
+                messenger?.sendMessage(chat.peerIp, chat.peerPort, payload) ?: false
+            }
             if (!ok) {
                 delay(900)
-                val fresh = _chats.value[peerId]
-                if (fresh != null) {
-                    ok = messenger?.sendMessage(fresh.peerIp, fresh.peerPort, payload) ?: false
+                ok = if (server) {
+                    serverLink?.sendMessage(payload, msg.id) ?: false
+                } else {
+                    val fresh = _chats.value[peerId]
+                    if (fresh != null) {
+                        messenger?.sendMessage(fresh.peerIp, fresh.peerPort, payload) ?: false
+                    } else false
                 }
             }
             setMessageStatus(peerId, msg.id, if (ok) MessageStatus.DELIVERED else MessageStatus.FAILED)
@@ -460,7 +600,11 @@ class AppController(private val app: Application) {
             val payload = Wire.read(unread.map { it.id })
             val ip = updated.peerIp
             val port = updated.peerPort
-            scope.launch { messenger?.sendRead(ip, port, payload) }
+            if (_settings.value.connMode == ConnMode.SERVER) {
+                serverLink?.sendRead(payload)
+            } else {
+                scope.launch { messenger?.sendRead(ip, port, payload) }
+            }
         }
     }
 
@@ -478,10 +622,14 @@ class AppController(private val app: Application) {
             if (last == null || !last.first) return
         }
         typingSent[peerId] = typing to now
-        val payload = Wire.typing(me.id, typing)
+        val payload = Wire.typing(me.id, typing, peerId)
         val ip = chat.peerIp
         val port = chat.peerPort
-        scope.launch { messenger?.sendTyping(ip, port, payload) }
+        if (_settings.value.connMode == ConnMode.SERVER) {
+            serverLink?.sendTyping(payload)
+        } else {
+            scope.launch { messenger?.sendTyping(ip, port, payload) }
+        }
     }
 
     private fun onRemoteTyping(from: String, on: Boolean) {

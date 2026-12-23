@@ -38,6 +38,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.blisko.app.AppController
 import com.blisko.app.data.AppSettings
+import com.blisko.app.data.ConnMode
 import com.blisko.app.data.NetState
 import com.blisko.app.data.Peer
 import com.blisko.app.net.Wire
@@ -69,6 +70,7 @@ fun NearbyScreen(
 ) {
     val colors = AppTheme.colors
     var showAdd by remember { mutableStateOf(false) }
+    val serverMode = settings.connMode == ConnMode.SERVER
     val sortedPeers = remember(peers) {
         peers.values.sortedWith(compareByDescending<Peer> { it.online }.thenBy { it.name.lowercase() })
     }
@@ -80,7 +82,7 @@ fun NearbyScreen(
         item {
             ScreenHeader(
                 title = "Blisko",
-                subtitle = "Urządzenia w Twojej sieci Wi-Fi",
+                subtitle = if (serverMode) "Osoby połączone z serwerem" else "Urządzenia w Twojej sieci Wi-Fi",
                 trailing = {
                     DsIconButton(
                         onClick = { controller.refreshNetwork() },
@@ -94,78 +96,164 @@ fun NearbyScreen(
         }
 
         item {
-            DsCard(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 4.dp),
-                contentPadding = PaddingValues(0.dp),
-            ) {
-                Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier.size(46.dp).clip(CircleShape).background(colors.primaryContainer),
-                            contentAlignment = Alignment.Center,
+            if (serverMode) {
+                DsCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(0.dp),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier.size(46.dp).clip(CircleShape).background(colors.primaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                M3Icon(
+                                    imageVector = AppIcons.Bolt,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(24.dp),
+                                    tint = colors.onPrimaryContainer,
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                AppText(
+                                    text = if (net.linkConnected) "Połączono z serwerem" else "Brak połączenia z serwerem",
+                                    style = AppTextStyle.HEADLINE,
+                                )
+                                AppText(
+                                    text = if (settings.serverHost.isBlank()) "Nie ustawiono adresu serwera"
+                                    else "${settings.serverHost}:${settings.serverPort}",
+                                    style = AppTextStyle.CAPTION,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            M3Icon(
-                                imageVector = AppIcons.Wifi,
-                                contentDescription = null,
-                                modifier = Modifier.size(24.dp),
-                                tint = colors.onPrimaryContainer,
+                            StatusPill(
+                                active = net.linkConnected,
+                                label = if (net.linkConnected) "Serwer online" else "Serwer offline",
                             )
+                            if (!net.linkConnected && net.linkError != null) {
+                                AppText(
+                                    text = net.linkError,
+                                    style = AppTextStyle.CAPTION,
+                                    color = colors.error,
+                                    maxLines = 2,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = Modifier.weight(1f),
+                                )
+                            }
                         }
-                        Spacer(Modifier.width(12.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            AppText(
-                                text = if (net.localIps.isEmpty()) "Brak połączenia z Wi-Fi" else "Połączono z siecią lokalną",
-                                style = AppTextStyle.HEADLINE,
-                            )
-                            AppText(
-                                text = if (net.localIps.isEmpty()) "Włącz Wi-Fi, aby rozmawiać z urządzeniami obok"
-                                else "Twój adres: " + net.localIps.joinToString(", "),
-                                style = AppTextStyle.CAPTION,
-                                color = colors.onSurfaceVariant,
-                            )
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    Row(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        StatusPill(
-                            active = net.discoveryRunning,
-                            label = when {
-                                net.discoveryError != null -> "Błąd nasłuchu"
-                                net.discoveryRunning -> "Nasłuchiwanie aktywne"
-                                else -> "Widoczność wyłączona"
-                            },
-                        )
-                        StatusPill(
-                            active = net.serverRunning,
-                            label = if (net.serverRunning) "Port ${Wire.TCP_PORT} otwarty" else "Port ${Wire.TCP_PORT} zamknięty",
-                        )
                     }
                 }
-                RowDivider()
-                SettingSwitchRow(
-                    title = "Widoczność w sieci",
-                    subtitle = "Inne urządzenia z Blisko mogą Cię znaleźć",
-                    checked = settings.discoverable,
-                    onCheckedChange = { controller.toggleDiscoverable(it) },
-                )
+            } else {
+                DsCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 4.dp),
+                    contentPadding = PaddingValues(0.dp),
+                ) {
+                    Column(modifier = Modifier.fillMaxWidth().padding(16.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier.size(46.dp).clip(CircleShape).background(colors.primaryContainer),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                M3Icon(
+                                    imageVector = AppIcons.Wifi,
+                                    contentDescription = null,
+                                    modifier = Modifier.size(24.dp),
+                                    tint = colors.onPrimaryContainer,
+                                )
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                AppText(
+                                    text = if (net.localIps.isEmpty()) "Brak połączenia z Wi-Fi" else "Połączono z siecią lokalną",
+                                    style = AppTextStyle.HEADLINE,
+                                )
+                                AppText(
+                                    text = if (net.localIps.isEmpty()) "Włącz Wi-Fi, aby rozmawiać z urządzeniami obok"
+                                    else "Twój adres: " + net.localIps.joinToString(", "),
+                                    style = AppTextStyle.CAPTION,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.height(12.dp))
+                        Row(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            StatusPill(
+                                active = net.discoveryRunning,
+                                label = when {
+                                    net.discoveryError != null -> "Błąd nasłuchu"
+                                    net.discoveryRunning -> "Nasłuchiwanie aktywne"
+                                    else -> "Widoczność wyłączona"
+                                },
+                            )
+                            StatusPill(
+                                active = net.serverRunning,
+                                label = if (net.serverRunning) "Port ${Wire.TCP_PORT} otwarty" else "Port ${Wire.TCP_PORT} zamknięty",
+                            )
+                        }
+                    }
+                    RowDivider()
+                    SettingSwitchRow(
+                        title = "Widoczność w sieci",
+                        subtitle = "Inne urządzenia z Blisko mogą Cię znaleźć",
+                        checked = settings.discoverable,
+                        onCheckedChange = { controller.toggleDiscoverable(it) },
+                    )
+                }
             }
         }
 
         item {
             NearbySectionTitle(
-                text = "W pobliżu",
+                text = if (serverMode) "Na serwerze" else "W pobliżu",
                 trailing = if (sortedPeers.isNotEmpty()) "${sortedPeers.count { it.online }} online • ${sortedPeers.size} znanych" else null,
             )
         }
 
         if (sortedPeers.isEmpty()) {
             item {
-                if (net.discoveryRunning) {
+                if (serverMode) {
+                    if (net.linkConnected) {
+                        Column(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 26.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                        ) {
+                            DsLoading(size = 40.dp)
+                            Spacer(Modifier.height(14.dp))
+                            AppText(
+                                text = "Czekam na innych na serwerze...",
+                                style = AppTextStyle.SUBTITLE,
+                                color = colors.onSurfaceVariant,
+                            )
+                            AppText(
+                                text = "Osoby pojawią się tutaj, gdy tylko połączą się z tym samym serwerem.",
+                                style = AppTextStyle.CAPTION,
+                                color = colors.onSurfaceVariant,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.padding(horizontal = 36.dp, vertical = 6.dp),
+                            )
+                        }
+                    } else {
+                        EmptyState(
+                            icon = AppIcons.Bolt,
+                            title = "Brak połączenia z serwerem",
+                            description = "Ustaw adres serwera w Ustawieniach → Sieć. Możesz też wrócić do trybu Wi-Fi (LAN).",
+                        )
+                    }
+                } else if (net.discoveryRunning) {
                     Column(
                         modifier = Modifier.fillMaxWidth().padding(vertical = 26.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
@@ -197,6 +285,7 @@ fun NearbyScreen(
             items(sortedPeers, key = { it.id }) { peer ->
                 PeerRow(
                     peer = peer,
+                    serverMode = serverMode,
                     onOpen = {
                         controller.ensureChat(peer)
                         onOpenChat(peer.id)
@@ -205,21 +294,23 @@ fun NearbyScreen(
             }
         }
 
-        item {
-            Box(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
-            ) {
-                DsButton(
-                    text = "Dodaj przez adres IP",
-                    onClick = { showAdd = true },
-                    modifier = Modifier.fillMaxWidth(),
-                    style = DsButtonStyle.TONAL,
-                    icon = AppIcons.Add,
-                )
+        if (!serverMode) {
+            item {
+                Box(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 8.dp),
+                ) {
+                    DsButton(
+                        text = "Dodaj przez adres IP",
+                        onClick = { showAdd = true },
+                        modifier = Modifier.fillMaxWidth(),
+                        style = DsButtonStyle.TONAL,
+                        icon = AppIcons.Add,
+                    )
+                }
             }
         }
 
-        if (settings.manualPeers.isNotEmpty()) {
+        if (!serverMode && settings.manualPeers.isNotEmpty()) {
             item { NearbySectionTitle(text = "Zapamiętane adresy") }
             items(settings.manualPeers, key = { "${it.ip}:${it.port}" }) { addr ->
                 val match = peers.values.firstOrNull { it.ip == addr.ip && it.port == addr.port }
@@ -318,7 +409,7 @@ private fun StatusPill(active: Boolean, label: String) {
 }
 
 @Composable
-private fun PeerRow(peer: Peer, onOpen: () -> Unit) {
+private fun PeerRow(peer: Peer, serverMode: Boolean, onOpen: () -> Unit) {
     val colors = AppTheme.colors
     DsCard(
         modifier = Modifier
@@ -341,7 +432,7 @@ private fun PeerRow(peer: Peer, onOpen: () -> Unit) {
                     text = buildString {
                         append(if (peer.online) "online" else "offline")
                         if (peer.status.isNotBlank()) append(" • ").append(peer.status)
-                        append(" • ").append(peer.ip)
+                        if (!serverMode) append(" • ").append(peer.ip)
                     },
                     style = AppTextStyle.CAPTION,
                     color = colors.onSurfaceVariant,

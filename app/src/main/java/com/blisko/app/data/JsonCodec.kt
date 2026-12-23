@@ -48,6 +48,10 @@ object JsonCodec {
         .put("readReceipts", s.readReceipts)
         .put("time24h", s.time24h)
         .put("showUnreadBadge", s.showUnreadBadge)
+        .put("connMode", s.connMode.name)
+        .put("serverHost", s.serverHost)
+        .put("serverPort", s.serverPort)
+        .put("serverPassword", s.serverPassword)
 
     fun settingsFromJson(o: JSONObject): AppSettings {
         val d = AppSettings()
@@ -82,6 +86,10 @@ object JsonCodec {
             readReceipts = o.optBoolean("readReceipts", d.readReceipts),
             time24h = o.optBoolean("time24h", d.time24h),
             showUnreadBadge = o.optBoolean("showUnreadBadge", d.showUnreadBadge),
+            connMode = enumOr(o.optString("connMode"), d.connMode),
+            serverHost = o.optString("serverHost", d.serverHost),
+            serverPort = o.optInt("serverPort", d.serverPort).coerceIn(1, 65535),
+            serverPassword = o.optString("serverPassword", d.serverPassword),
         )
     }
 
