@@ -87,7 +87,7 @@ object JsonCodec {
             time24h = o.optBoolean("time24h", d.time24h),
             showUnreadBadge = o.optBoolean("showUnreadBadge", d.showUnreadBadge),
             connMode = enumOr(o.optString("connMode"), d.connMode),
-            serverHost = o.optString("serverHost", d.serverHost),
+            serverHost = o.optString("serverHost", "").ifBlank { d.serverHost },
             serverPort = o.optInt("serverPort", d.serverPort).coerceIn(1, 65535),
             serverPassword = o.optString("serverPassword", d.serverPassword),
         )
@@ -103,7 +103,13 @@ object JsonCodec {
                         .put("fromMe", m.fromMe)
                         .put("text", m.text)
                         .put("ts", m.timestamp)
-                        .put("status", m.status.name),
+                        .put("status", m.status.name)
+                        .put("kind", m.kind.name)
+                        .put("mediaFile", m.mediaFile)
+                        .put("fileName", m.fileName)
+                        .put("mime", m.mime)
+                        .put("size", m.size)
+                        .put("dur", m.durationMs),
                 )
             }
             put(
@@ -135,6 +141,12 @@ object JsonCodec {
                         text = m.optString("text"),
                         timestamp = m.optLong("ts"),
                         status = enumOr(m.optString("status"), MessageStatus.SENT),
+                        kind = enumOr(m.optString("kind"), MessageKind.TEXT),
+                        mediaFile = m.optString("mediaFile"),
+                        fileName = m.optString("fileName"),
+                        mime = m.optString("mime"),
+                        size = m.optLong("size"),
+                        durationMs = m.optLong("dur"),
                     )
                 }
             }

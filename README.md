@@ -15,6 +15,7 @@ Blisko to aplikacja na Androida w stylu Messengera, która działa **bez chmury*
 - **Powiadomienia** — dźwięk i wibracja przy nowej wiadomości.
 - **Sieć** — przełącznik Wi-Fi (LAN) / Serwer, widoczność w sieci, podgląd adresów IP, status nasłuchu i portu, ręczne dodawanie urządzenia po adresie IP (przydatne, gdy router blokuje broadcast).
 - **Czat** — statusy wiadomości (wysyłanie / wysłano / dostarczono / przeczytano / błąd), wskaźnik „pisze…”, stany online/offline, usuwanie rozmów.
+- **Załączniki** — zdjęcia (miniatura w bańce, pełny ekran po dotknięciu), wiadomości głosowe (nagrywanie mikrofonem i odtwarzanie z falą), pliki (z nazwą i rozmiarem, otwierane w systemowej aplikacji) oraz panel emoji. Działają w trybie LAN i przez serwer (do 12 MB na załącznik).
 
 ## Jak to działa
 
@@ -41,6 +42,8 @@ node server/blisko-server.js --port 42102 --password moje-haslo
 Po starcie serwer wypisze swoje adresy IPv4 w sieci, np. `192.168.1.10:42102`.
 
 W aplikacji: **Ustawienia → Sieć → Sposób łączenia: Serwer**, a potem **Serwer** i wpisz adres + port + hasło (jeśli ustawione). Wszyscy z tym samym adresem serwera widzą się na zakładce **Blisko**.
+
+Domyślny adres serwera jest wpisany w jednym miejscu — stała `DEFAULT_SERVER_HOST` w `app/src/main/java/com/blisko/app/data/Models.kt`. Zmień ją (np. na adres VPS lub tunelu) i wypchnij, żeby wszystkie nowe instalacje łączyły się automatycznie; użytkownik nadal może nadpisać adres w Ustawieniach.
 
 - **Ta sama sieć Wi-Fi:** podaj lokalny adres IP laptopa (np. `192.168.1.10`).
 - **Przez internet:** serwer sam próbuje otworzyć port na routerze przez UPnP i wypisuje wtedy `ZDALNY ADRES` — jeśli router pokaże publiczny IP, wpisz go w aplikacji i działa wszędzie. Gdy UPnP nie zadziała lub router jest za CGNAT (podwójny NAT), użyj tunelu: `ngrok tcp 42102` albo Tailscale, i podaj adres tunelu.
@@ -91,3 +94,4 @@ server/
 - `INTERNET`, `ACCESS_NETWORK_STATE`, `ACCESS_WIFI_STATE` — gniazda LAN i odczyt adresów IP.
 - `CHANGE_WIFI_MULTICAST_STATE` — nasłuch broadcast/multicast (wykrywanie urządzeń).
 - `VIBRATE` — wibracja przy powiadomieniach.
+- `RECORD_AUDIO` — nagrywanie wiadomości głosowych (pytane dopiero przy pierwszej próbie nagrania).

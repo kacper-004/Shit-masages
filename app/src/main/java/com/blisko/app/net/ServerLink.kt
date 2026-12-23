@@ -121,7 +121,7 @@ class ServerLink(
         acks[messageId] = ack
         return try {
             synchronized(writeLock) { writeLine(w, json) }
-            withTimeoutOrNull(4500) { ack.await() } ?: false
+            withTimeoutOrNull(12000) { ack.await() } ?: false
         } catch (e: Exception) {
             false
         } finally {
@@ -183,6 +183,12 @@ class ServerLink(
                             ts = o.optLong("ts", System.currentTimeMillis()),
                             tcpPort = 0,
                             ip = hostCache,
+                            kind = o.optString("kind", "text"),
+                            data = o.optString("data").takeIf { it.isNotEmpty() },
+                            mime = o.optString("mime"),
+                            fileName = o.optString("fname"),
+                            size = o.optLong("size"),
+                            durationMs = o.optLong("dur"),
                         ),
                     )
                 }

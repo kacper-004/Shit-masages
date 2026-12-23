@@ -71,6 +71,10 @@ data class ManualPeer(
     val port: Int,
 )
 
+// Domyślny adres serwera proponowany w nowych instalacjach.
+// Zmień tutaj (np. na adres VPS lub tunelu), żeby wszyscy łączyli się automatycznie.
+const val DEFAULT_SERVER_HOST = "192.168.0.10"
+
 data class AppSettings(
     val design: DesignSystem = DesignSystem.MATERIAL,
     val themeMode: ThemeMode = ThemeMode.SYSTEM,
@@ -94,7 +98,7 @@ data class AppSettings(
     val time24h: Boolean = true,
     val showUnreadBadge: Boolean = true,
     val connMode: ConnMode = ConnMode.LAN,
-    val serverHost: String = "",
+    val serverHost: String = DEFAULT_SERVER_HOST,
     val serverPort: Int = 42102,
     val serverPassword: String = "",
 )
@@ -111,12 +115,31 @@ data class Peer(
     val manual: Boolean = false,
 )
 
+enum class MessageKind(val wire: String) {
+    TEXT("text"),
+    IMAGE("image"),
+    VOICE("voice"),
+    FILE("file"),
+    ;
+
+    companion object {
+        fun fromWire(value: String?): MessageKind =
+            entries.firstOrNull { it.wire == value } ?: TEXT
+    }
+}
+
 data class ChatMessage(
     val id: String,
     val fromMe: Boolean,
     val text: String,
     val timestamp: Long,
     val status: MessageStatus,
+    val kind: MessageKind = MessageKind.TEXT,
+    val mediaFile: String = "",
+    val fileName: String = "",
+    val mime: String = "",
+    val size: Long = 0L,
+    val durationMs: Long = 0L,
 )
 
 data class Chat(

@@ -63,8 +63,20 @@ object Wire {
     fun bye(id: String): String =
         JSONObject().put("app", APP_TAG).put("t", "bye").put("id", id).toString()
 
-    fun msg(id: String, from: SelfInfo, to: String, text: String, ts: Long): String =
-        JSONObject()
+    fun msg(
+        id: String,
+        from: SelfInfo,
+        to: String,
+        text: String,
+        ts: Long,
+        kind: String = "text",
+        data: String? = null,
+        mime: String = "",
+        fileName: String = "",
+        size: Long = 0L,
+        durationMs: Long = 0L,
+    ): String {
+        val o = JSONObject()
             .put("app", APP_TAG)
             .put("t", "msg")
             .put("id", id)
@@ -75,7 +87,14 @@ object Wire {
             .put("text", text)
             .put("ts", ts)
             .put("tcp", from.tcpPort)
-            .toString()
+        if (kind != "text") o.put("kind", kind)
+        if (data != null) o.put("data", data)
+        if (mime.isNotEmpty()) o.put("mime", mime)
+        if (fileName.isNotEmpty()) o.put("fname", fileName)
+        if (size > 0) o.put("size", size)
+        if (durationMs > 0) o.put("dur", durationMs)
+        return o.toString()
+    }
 
     fun ack(id: String): String =
         JSONObject().put("app", APP_TAG).put("t", "ack").put("id", id).toString()

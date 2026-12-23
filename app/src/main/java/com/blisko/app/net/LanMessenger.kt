@@ -22,6 +22,12 @@ sealed interface NetEvent {
         val ts: Long,
         val tcpPort: Int,
         val ip: String,
+        val kind: String = "text",
+        val data: String? = null,
+        val mime: String = "",
+        val fileName: String = "",
+        val size: Long = 0L,
+        val durationMs: Long = 0L,
     ) : NetEvent
 
     data class Read(val ids: List<String>) : NetEvent
@@ -106,6 +112,12 @@ class LanMessenger(
                                 ts = o.optLong("ts", System.currentTimeMillis()),
                                 tcpPort = o.optInt("tcp", Wire.TCP_PORT),
                                 ip = ip,
+                                kind = o.optString("kind", "text"),
+                                data = o.optString("data").takeIf { it.isNotEmpty() },
+                                mime = o.optString("mime"),
+                                fileName = o.optString("fname"),
+                                size = o.optLong("size"),
+                                durationMs = o.optLong("dur"),
                             ),
                         )
                         writeLine(writer, Wire.ack(id))
@@ -144,13 +156,13 @@ class LanMessenger(
 
     private fun readLine(reader: BufferedReader): String? = reader.readLine()
 
-    private fun exchange(ip: String, port: Int, json: String, timeoutMs: Int = 2500): JSONObject? {
+    private fun exchange(ip: String, port: Int, json: String, timeoutMs: Int = 2500, soTimeoutMs: Int = timeoutMs): JSONObject? {
         if (ip.isEmpty() || port <= 0) return null
         return runCatching {
             Socket().use { sock ->
                 sock.tcpNoDelay = true
                 sock.connect(InetSocketAddress(ip, port), timeoutMs)
-                sock.soTimeout = timeoutMs
+                sock.soTimeout = soTimeoutMs
                 writeLine(sock.getOutputStream().bufferedWriter(Charsets.UTF_8), json)
                 val line = readLine(sock.getInputStream().bufferedReader(Charsets.UTF_8))
                 if (line != null) JSONObject(line) else null
@@ -159,7 +171,7 @@ class LanMessenger(
     }
 
     fun sendMessage(ip: String, port: Int, json: String): Boolean =
-        exchange(ip, port, json)?.optString("t") == "ack"
+        exchange(ip, port, json, 4000, 15000)?.optString("t") == "ack"
 
     fun sendRead(ip: String, port: Int, json: String): Boolean =
         exchange(ip, port, json)?.optString("t") == "ok"

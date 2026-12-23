@@ -67,6 +67,12 @@ function handleLine(client, line) {
         text: String(o.text == null ? '' : o.text),
         ts: Number(o.ts) || Date.now(),
       };
+      if (o.kind && o.kind !== 'text') msg.kind = String(o.kind);
+      if (typeof o.data === 'string' && o.data) msg.data = o.data;
+      if (o.mime) msg.mime = String(o.mime);
+      if (o.fname) msg.fname = String(o.fname);
+      if (o.size) msg.size = Number(o.size) || 0;
+      if (o.dur) msg.dur = Number(o.dur) || 0;
       msgSender.set(id, client.id);
       if (msgSender.size > 5000) {
         msgSender.delete(msgSender.keys().next().value);

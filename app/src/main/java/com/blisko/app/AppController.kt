@@ -1,6 +1,11 @@
 package com.blisko.app
 
 import android.app.Application
+import android.net.Uri
+import android.os.Handler
+import android.os.Looper
+import android.util.Base64
+import android.widget.Toast
 import com.blisko.app.data.AppSettings
 import com.blisko.app.data.AuthMethod
 import com.blisko.app.data.Chat
@@ -8,6 +13,7 @@ import com.blisko.app.data.ChatMessage
 import com.blisko.app.data.ConnMode
 import com.blisko.app.data.JsonCodec
 import com.blisko.app.data.ManualPeer
+import com.blisko.app.data.MessageKind
 import com.blisko.app.data.MessageStatus
 import com.blisko.app.data.NetState
 import com.blisko.app.data.Peer
@@ -53,6 +59,7 @@ class AppController(private val app: Application) {
     private val profileFile = File(app.filesDir, "profile.json")
     private val settingsFile = File(app.filesDir, "settings.json")
     private val chatsFile = File(app.filesDir, "chats.json")
+    val attachmentsDir: File = File(app.filesDir, "attachments").apply { mkdirs() }
 
     private val _profile = MutableStateFlow(loadProfile())
     val profile: StateFlow<UserProfile?> = _profile.asStateFlow()
@@ -492,7 +499,10 @@ class AppController(private val app: Application) {
     }
 
     fun deleteChat(peerId: String) {
-        if (!_chats.value.containsKey(peerId)) return
+        val chat = _chats.value[peerId] ?: return
+        chat.messages.forEach { m ->
+            if (m.mediaFile.isNotEmpty()) runCatching { File(attachmentsDir, m.mediaFile).delete() }
+        }
         _chats.value = _chats.value - peerId
         typingSent.remove(peerId)
         clearTyping(peerId)
@@ -527,19 +537,189 @@ class AppController(private val app: Application) {
             timestamp = System.currentTimeMillis(),
             status = MessageStatus.SENDING,
         )
+        appendOutgoing(peerId, msg)
+        notifyTyping(peerId, false)
+        val payload = Wire.msg(msg.id, me, peerId, body, msg.timestamp)
+        deliverPayload(peerId, chat.peerIp, chat.peerPort, msg, payload)
+    }
+
+    fun sendImage(peerId: String, uri: Uri) {
+        val me = selfInfo()
+        if (me.id.isEmpty() || _chats.value[peerId] == null) return
+        scope.launch {
+            val resolver = app.contentResolver
+            val mime = resolver.getType(uri) ?: "image/jpeg"
+            val bytes = runCatching { resolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+            if (bytes == null || bytes.isEmpty()) {
+                showToast("Nie udało się odczytać zdjęcia")
+                return@launch
+            }
+            if (bytes.size > MAX_ATTACHMENT_BYTES) {
+                showToast("Zdjęcie jest za duże (maks. 12 MB)")
+                return@launch
+            }
+            val id = UUID.randomUUID().toString()
+            val saved = runCatching { File(attachmentsDir, id).apply { writeBytes(bytes) } }.getOrNull()
+            if (saved == null) {
+                showToast("Nie udało się zapisać zdjęcia")
+                return@launch
+            }
+            val ext = when {
+                mime.contains("png") -> ".png"
+                mime.contains("webp") -> ".webp"
+                mime.contains("gif") -> ".gif"
+                else -> ".jpg"
+            }
+            val msg = ChatMessage(
+                id = id,
+                fromMe = true,
+                text = "Zdjęcie",
+                timestamp = System.currentTimeMillis(),
+                status = MessageStatus.SENDING,
+                kind = MessageKind.IMAGE,
+                mediaFile = saved.name,
+                fileName = "zdjecie$ext",
+                mime = mime,
+                size = bytes.size.toLong(),
+            )
+            appendOutgoing(peerId, msg)
+            val chat = _chats.value[peerId] ?: return@launch
+            val payload = Wire.msg(
+                id = msg.id,
+                from = me,
+                to = peerId,
+                text = msg.text,
+                ts = msg.timestamp,
+                kind = MessageKind.IMAGE.wire,
+                data = Base64.encodeToString(bytes, Base64.NO_WRAP),
+                mime = mime,
+                fileName = msg.fileName,
+                size = msg.size,
+            )
+            deliverPayload(peerId, chat.peerIp, chat.peerPort, msg, payload)
+        }
+    }
+
+    fun sendFile(peerId: String, uri: Uri, displayName: String) {
+        val me = selfInfo()
+        if (me.id.isEmpty() || _chats.value[peerId] == null) return
+        scope.launch {
+            val resolver = app.contentResolver
+            val mime = resolver.getType(uri) ?: "application/octet-stream"
+            val bytes = runCatching { resolver.openInputStream(uri)?.use { it.readBytes() } }.getOrNull()
+            if (bytes == null || bytes.isEmpty()) {
+                showToast("Nie udało się odczytać pliku")
+                return@launch
+            }
+            if (bytes.size > MAX_ATTACHMENT_BYTES) {
+                showToast("Plik jest za duży (maks. 12 MB)")
+                return@launch
+            }
+            val id = UUID.randomUUID().toString()
+            val saved = runCatching { File(attachmentsDir, id).apply { writeBytes(bytes) } }.getOrNull()
+            if (saved == null) {
+                showToast("Nie udało się zapisać pliku")
+                return@launch
+            }
+            val cleanName = displayName.trim().ifEmpty { "plik" }.take(80)
+            val msg = ChatMessage(
+                id = id,
+                fromMe = true,
+                text = "Plik: $cleanName",
+                timestamp = System.currentTimeMillis(),
+                status = MessageStatus.SENDING,
+                kind = MessageKind.FILE,
+                mediaFile = saved.name,
+                fileName = cleanName,
+                mime = mime,
+                size = bytes.size.toLong(),
+            )
+            appendOutgoing(peerId, msg)
+            val chat = _chats.value[peerId] ?: return@launch
+            val payload = Wire.msg(
+                id = msg.id,
+                from = me,
+                to = peerId,
+                text = msg.text,
+                ts = msg.timestamp,
+                kind = MessageKind.FILE.wire,
+                data = Base64.encodeToString(bytes, Base64.NO_WRAP),
+                mime = mime,
+                fileName = cleanName,
+                size = msg.size,
+            )
+            deliverPayload(peerId, chat.peerIp, chat.peerPort, msg, payload)
+        }
+    }
+
+    fun sendVoice(peerId: String, file: File, durationMs: Long) {
+        val me = selfInfo()
+        if (me.id.isEmpty() || _chats.value[peerId] == null) return
+        scope.launch {
+            val bytes = runCatching { file.readBytes() }.getOrNull()
+            runCatching { file.delete() }
+            if (bytes == null || bytes.isEmpty()) {
+                showToast("Nie udało się nagrać wiadomości")
+                return@launch
+            }
+            if (bytes.size > MAX_ATTACHMENT_BYTES) {
+                showToast("Nagranie jest za duże")
+                return@launch
+            }
+            val id = UUID.randomUUID().toString()
+            val saved = runCatching { File(attachmentsDir, id).apply { writeBytes(bytes) } }.getOrNull()
+            if (saved == null) {
+                showToast("Nie udało się zapisać nagrania")
+                return@launch
+            }
+            val dur = durationMs.coerceAtLeast(0L)
+            val msg = ChatMessage(
+                id = id,
+                fromMe = true,
+                text = "Wiadomość głosowa",
+                timestamp = System.currentTimeMillis(),
+                status = MessageStatus.SENDING,
+                kind = MessageKind.VOICE,
+                mediaFile = saved.name,
+                fileName = "glosowka.m4a",
+                mime = "audio/mp4",
+                size = bytes.size.toLong(),
+                durationMs = dur,
+            )
+            appendOutgoing(peerId, msg)
+            val chat = _chats.value[peerId] ?: return@launch
+            val payload = Wire.msg(
+                id = msg.id,
+                from = me,
+                to = peerId,
+                text = msg.text,
+                ts = msg.timestamp,
+                kind = MessageKind.VOICE.wire,
+                data = Base64.encodeToString(bytes, Base64.NO_WRAP),
+                mime = "audio/mp4",
+                fileName = "glosowka.m4a",
+                size = msg.size,
+                durationMs = dur,
+            )
+            deliverPayload(peerId, chat.peerIp, chat.peerPort, msg, payload)
+        }
+    }
+
+    private fun appendOutgoing(peerId: String, msg: ChatMessage) {
         _chats.update { map ->
             val c = map[peerId] ?: return@update map
             map + (peerId to c.copy(messages = c.messages + msg))
         }
         persistChats()
-        notifyTyping(peerId, false)
-        val payload = Wire.msg(msg.id, me, peerId, body, msg.timestamp)
+    }
+
+    private fun deliverPayload(peerId: String, ip: String, port: Int, msg: ChatMessage, payload: String) {
         scope.launch {
             val server = _settings.value.connMode == ConnMode.SERVER
             var ok = if (server) {
                 serverLink?.sendMessage(payload, msg.id) ?: false
             } else {
-                messenger?.sendMessage(chat.peerIp, chat.peerPort, payload) ?: false
+                messenger?.sendMessage(ip, port, payload) ?: false
             }
             if (!ok) {
                 delay(900)
@@ -554,6 +734,16 @@ class AppController(private val app: Application) {
             }
             setMessageStatus(peerId, msg.id, if (ok) MessageStatus.DELIVERED else MessageStatus.FAILED)
         }
+    }
+
+    fun mediaFileFor(msg: ChatMessage): File? {
+        if (msg.mediaFile.isEmpty()) return null
+        val f = File(attachmentsDir, msg.mediaFile)
+        return if (f.exists()) f else null
+    }
+
+    private fun showToast(text: String) {
+        Handler(Looper.getMainLooper()).post { Toast.makeText(app, text, Toast.LENGTH_SHORT).show() }
     }
 
     private fun setMessageStatus(peerId: String, messageId: String, status: MessageStatus) {
@@ -674,12 +864,40 @@ class AppController(private val app: Application) {
         val existing = _chats.value[m.from]
         if (existing != null && existing.messages.any { it.id == m.id }) return
         val now = System.currentTimeMillis()
+        val kind = MessageKind.fromWire(m.kind)
+        var mediaFile = ""
+        var size = m.size
+        if (kind != MessageKind.TEXT) {
+            val data = m.data
+            if (data.isNullOrEmpty()) return
+            val bytes = runCatching { Base64.decode(data, Base64.DEFAULT) }.getOrNull() ?: return
+            if (bytes.isEmpty() || bytes.size > MAX_ATTACHMENT_BYTES) return
+            val safe = m.id.filter { it.isLetterOrDigit() || it == '-' || it == '_' }.take(64)
+                .ifEmpty { UUID.randomUUID().toString() }
+            val f = File(attachmentsDir, safe)
+            if (runCatching { f.writeBytes(bytes) }.isFailure) return
+            mediaFile = f.name
+            size = bytes.size.toLong()
+        }
+        val preview = when {
+            text.isNotBlank() -> text
+            kind == MessageKind.IMAGE -> "Zdjęcie"
+            kind == MessageKind.VOICE -> "Wiadomość głosowa"
+            kind == MessageKind.FILE -> "Plik: " + m.fileName.ifBlank { "plik" }
+            else -> ""
+        }
         val msg = ChatMessage(
             id = m.id,
             fromMe = false,
-            text = text,
+            text = preview,
             timestamp = if (m.ts > 0) m.ts else now,
             status = MessageStatus.DELIVERED,
+            kind = kind,
+            mediaFile = mediaFile,
+            fileName = m.fileName,
+            mime = m.mime,
+            size = size,
+            durationMs = m.durationMs,
         )
         val tcpPort = if (m.tcpPort > 0) m.tcpPort else Wire.TCP_PORT
         val fresh = existing?.copy(
@@ -779,6 +997,7 @@ class AppController(private val app: Application) {
     }
 
     companion object {
+        const val MAX_ATTACHMENT_BYTES = 12 * 1024 * 1024
         private const val ONLINE_TIMEOUT_MS = 9000L
         private const val FORGET_MS = 30000L
         private const val TYPING_TIMEOUT_MS = 6000L
