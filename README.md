@@ -43,7 +43,8 @@ Po starcie serwer wypisze swoje adresy IPv4 w sieci, np. `192.168.1.10:42102`.
 W aplikacji: **Ustawienia → Sieć → Sposób łączenia: Serwer**, a potem **Serwer** i wpisz adres + port + hasło (jeśli ustawione). Wszyscy z tym samym adresem serwera widzą się na zakładce **Blisko**.
 
 - **Ta sama sieć Wi-Fi:** podaj lokalny adres IP laptopa (np. `192.168.1.10`).
-- **Przez internet:** na routerze przekieruj port TCP `42102` na laptopa (lub użyj tunelu, np. [Tailscale](https://tailscale.com) albo Cloudflare Tunnel) i podaj zewnętrzny adres / adres tunelu.
+- **Przez internet:** serwer sam próbuje otworzyć port na routerze przez UPnP i wypisuje wtedy `ZDALNY ADRES` — jeśli router pokaże publiczny IP, wpisz go w aplikacji i działa wszędzie. Gdy UPnP nie zadziała lub router jest za CGNAT (podwójny NAT), użyj tunelu: `ngrok tcp 42102` albo Tailscale, i podaj adres tunelu.
+- **Windows:** przy pierwszym uruchomieniu zezwól Node.js w zaporze (Sieci prywatne). Ręcznie: `New-NetFirewallRule -DisplayName "Blisko" -Direction Inbound -Protocol TCP -LocalPort 42102 -Action Allow` (PowerShell jako administrator).
 - Wiadomości wysłane do osoby offline czekają w pamięci serwera i są dostarczane, gdy się zaloguje. Serwer nie zapisuje nic na dysku.
 - Serwer ma być włączony cały czas, kiedy chcesz, żeby działał jak „Messenger” — może działać na laptopie, Raspberry Pi albo tanim VPS.
 
