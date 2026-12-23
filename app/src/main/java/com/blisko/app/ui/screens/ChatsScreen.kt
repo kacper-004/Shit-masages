@@ -76,7 +76,7 @@ fun ChatsScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 16.dp),
+        contentPadding = PaddingValues(bottom = 108.dp),
     ) {
         item {
             ScreenHeader(

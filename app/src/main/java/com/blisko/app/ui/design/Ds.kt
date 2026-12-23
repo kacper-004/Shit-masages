@@ -1,6 +1,9 @@
 package com.blisko.app.ui.design
 
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,6 +17,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -50,6 +54,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
@@ -782,6 +788,109 @@ fun DsNavigationBar(
                     },
                     label = { M3Text(item.label) },
                 )
+            }
+        }
+    }
+}
+
+@Composable
+fun DsFloatingNavBar(
+    items: List<DsNavItem>,
+    selectedIndex: Int,
+    onSelect: (Int) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val colors = AppTheme.colors
+    val shape = RoundedCornerShape(32.dp)
+    val highlight = if (colors.isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.75f)
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp)
+            .shadow(
+                elevation = 18.dp,
+                shape = shape,
+                ambientColor = colors.primary.copy(alpha = 0.35f),
+                spotColor = colors.primary.copy(alpha = 0.45f),
+            )
+            .clip(shape)
+            .background(
+                Brush.verticalGradient(
+                    listOf(
+                        colors.surfaceContainerHigh.copy(alpha = if (colors.isDark) 0.82f else 0.86f),
+                        colors.surfaceContainer.copy(alpha = if (colors.isDark) 0.72f else 0.78f),
+                    ),
+                ),
+            )
+            .border(
+                width = 1.dp,
+                brush = Brush.verticalGradient(
+                    listOf(highlight, colors.outlineVariant.copy(alpha = 0.35f)),
+                ),
+                shape = shape,
+            )
+            .padding(horizontal = 8.dp, vertical = 8.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            items.forEachIndexed { index, item ->
+                val selected = index == selectedIndex
+                Row(
+                    modifier = Modifier
+                        .weight(if (selected) 1.5f else 1f)
+                        .clip(RoundedCornerShape(24.dp))
+                        .background(
+                            if (selected) {
+                                Brush.verticalGradient(
+                                    listOf(colors.primaryContainer, colors.primaryContainer.copy(alpha = 0.82f)),
+                                )
+                            } else {
+                                Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
+                            },
+                        )
+                        .clickable { onSelect(index) }
+                        .padding(horizontal = 6.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    M3Icon(
+                        imageVector = item.icon,
+                        contentDescription = item.label,
+                        modifier = Modifier.size(22.dp),
+                        tint = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                    )
+                    if (item.badge > 0) {
+                        Spacer(Modifier.width(4.dp))
+                        Box(
+                            modifier = Modifier
+                                .size(17.dp)
+                                .clip(CircleShape)
+                                .background(colors.error),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            M3Text(
+                                text = if (item.badge > 9) "9+" else item.badge.toString(),
+                                color = colors.onError,
+                                fontSize = 9.sp,
+                                fontWeight = FontWeight.Bold,
+                                maxLines = 1,
+                            )
+                        }
+                    }
+                    if (selected) {
+                        Spacer(Modifier.width(6.dp))
+                        AppText(
+                            text = item.label,
+                            style = AppTextStyle.CAPTION,
+                            color = colors.onPrimaryContainer,
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                        )
+                    }
+                }
             }
         }
     }

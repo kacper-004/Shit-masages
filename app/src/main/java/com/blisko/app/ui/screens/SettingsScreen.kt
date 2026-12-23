@@ -90,7 +90,7 @@ fun SettingsScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 28.dp),
+        contentPadding = PaddingValues(bottom = 116.dp),
     ) {
         item {
             ScreenHeader(title = "Ustawienia", subtitle = "Dopasuj Blisko do siebie")

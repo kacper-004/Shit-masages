@@ -32,6 +32,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
@@ -45,6 +46,7 @@ import androidx.compose.ui.unit.dp
 import com.blisko.app.data.AuthMethod
 import com.blisko.app.ui.components.Avatar
 import com.blisko.app.ui.components.AvatarPalette
+import com.blisko.app.ui.components.BlurredBlobs
 import com.blisko.app.ui.components.ColorChoice
 import com.blisko.app.ui.design.AppText
 import com.blisko.app.ui.design.AppTextStyle
@@ -104,6 +106,11 @@ fun OnboardingScreen(
                 center = Offset(size.width * 0.95f, size.height * 0.4f),
             )
         }
+        BlurredBlobs(
+            modifier = Modifier.fillMaxSize().blur(80.dp),
+            intensity = 0.9f,
+            colors = colors,
+        )
 
         Column(
             modifier = Modifier

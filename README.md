@@ -9,6 +9,7 @@ Blisko to aplikacja na Androida w stylu Messengera, która działa **bez serwer�
 - **Dwa systemy designu** — przełącznik Material 3 Expressive ↔ MIUIX w ustawieniach; każdy ekran i komponent dostosowuje się do wybranego stylu.
 - **Motywy i kolory** — jasny / ciemny / systemowy, 12 palet (indygo, błękit, turkus, zieleń, mech, bursztyn, pomarańcz, róża, fuksja, fiolet, grafit…), dynamiczne kolory Material You (Android 12+), czarny AMOLED.
 - **Dostrajanie wyglądu** — rozmiar czcionki, zaokrąglenie rogów, animacje, styl baniek (zaokrąglone / pigułki / kompaktowe), tapeta czatu.
+- **Szklany, „blurowy" interfejs** — pływający, półprzezroczysty pasek nawigacji typu pill z rozmytym tłem i miękkie rozmyte plamy kolorów w tle ekranów (onboarding, czaty, czat).
 - **Ustawienia czatu** — kompaktowa lista, format 24 h, wskaźnik pisania, potwierdzenia odczytu, wysyłanie Enterem, odznaki nieprzeczytanych.
 - **Powiadomienia** — dźwięk i wibracja przy nowej wiadomości.
 - **Sieć** — widoczność w sieci, podgląd adresów IP, status nasłuchu i portu, ręczne dodawanie urządzenia po adresie IP (przydatne, gdy router blokuje broadcast).

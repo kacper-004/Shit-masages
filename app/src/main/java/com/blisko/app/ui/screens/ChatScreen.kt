@@ -45,6 +45,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -58,6 +59,7 @@ import com.blisko.app.AppController
 import com.blisko.app.data.BubbleStyle
 import com.blisko.app.data.ChatMessage
 import com.blisko.app.data.MessageStatus
+import com.blisko.app.ui.components.BlurredBlobs
 import com.blisko.app.ui.design.AppText
 import com.blisko.app.ui.design.AppTextStyle
 import com.blisko.app.ui.design.DsDialog
@@ -149,6 +151,11 @@ fun ChatScreen(
         ) {
             Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                 if (settings.chatWallpaper) {
+                    BlurredBlobs(
+                        modifier = Modifier.fillMaxSize().blur(80.dp),
+                        intensity = 0.85f,
+                        colors = colors,
+                    )
                     ChatWallpaper(colors = colors)
                 }
                 if (messageCount == 0) {

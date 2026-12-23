@@ -75,7 +75,7 @@ fun NearbyScreen(
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
-        contentPadding = PaddingValues(bottom = 20.dp),
+        contentPadding = PaddingValues(bottom = 112.dp),
     ) {
         item {
             ScreenHeader(
