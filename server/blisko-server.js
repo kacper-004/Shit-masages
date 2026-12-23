@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 'use strict';
 
-// Blisko relay server - zero dependencies, runs with plain Node.js.
+// Vmeseges relay server (plik: blisko-server.js) - zero dependencies, runs with plain Node.js.
 // Usage: node server/blisko-server.js [--port 42102] [--password twoje-haslo] [--verbose]
 // Env:   BLISKO_PORT, BLISKO_PASSWORD
 // Logs are off by default; pass --verbose to print connection/message events.
@@ -521,7 +521,7 @@ async function upnpOpen(port) {
           '<NewInternalPort>' + port + '</NewInternalPort>' +
           '<NewInternalClient>' + lan.address + '</NewInternalClient>' +
           '<NewEnabled>1</NewEnabled>' +
-          '<NewPortMappingDescription>Blisko</NewPortMappingDescription>' +
+          '<NewPortMappingDescription>Vmeseges</NewPortMappingDescription>' +
           '<NewLeaseDuration>0</NewLeaseDuration>';
         await soapCall(svc, 'AddPortMapping', svc.type, inner, 3000);
         let extIp = '';
@@ -593,12 +593,12 @@ function drawPanel() {
   }
   out.push('   Osoby online   ' + paint('1', String(clients.size)));
   out.push(paint('36;1', '  ├' + line + '┤'));
-  out.push(paint('2', '   W aplikacji: Ustawienia → Sieć → Sposób łączenia: Serwer'));
+  out.push(paint('2', '   W aplikacji: ekran logowania lub Ustawienia → Sieć → Serwer'));
   out.push(paint('2', '   Zostaw to okno otwarte — zamknięcie = wyłączenie serwera.'));
   out.push(paint('36;1', '  └' + line + '┘'));
   out.push('');
   console.log(out.join('\n'));
-  process.title = 'Blisko Serwer  •  online: ' + clients.size;
+  process.title = 'Vmeseges Serwer  •  online: ' + clients.size;
 }
 
 const server = net.createServer((socket) => {

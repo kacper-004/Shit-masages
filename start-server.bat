@@ -1,6 +1,6 @@
 @echo off
 chcp 65001 >nul
-title Blisko Serwer
+title Vmeseges Serwer
 cd /d "%~dp0"
 
 set "NODE_EXE="
