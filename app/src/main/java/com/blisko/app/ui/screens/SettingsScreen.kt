@@ -1,0 +1,728 @@
+package com.blisko.app.ui.screens
+
+import android.os.Build
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon as M3Icon
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.blisko.app.AppController
+import com.blisko.app.BuildConfig
+import com.blisko.app.data.AppSettings
+import com.blisko.app.data.AuthMethod
+import com.blisko.app.data.BubbleStyle
+import com.blisko.app.data.DesignSystem
+import com.blisko.app.data.NetState
+import com.blisko.app.data.PaletteId
+import com.blisko.app.data.ThemeMode
+import com.blisko.app.data.UserProfile
+import com.blisko.app.net.Wire
+import com.blisko.app.ui.components.Avatar
+import com.blisko.app.ui.components.AvatarPalette
+import com.blisko.app.ui.components.ColorChoice
+import com.blisko.app.ui.components.RowDivider
+import com.blisko.app.ui.components.ScreenHeader
+import com.blisko.app.ui.components.SettingClickRow
+import com.blisko.app.ui.components.SettingRow
+import com.blisko.app.ui.components.SettingSwitchRow
+import com.blisko.app.ui.components.SettingsSection
+import com.blisko.app.ui.design.AppText
+import com.blisko.app.ui.design.AppTextStyle
+import com.blisko.app.ui.design.DsCard
+import com.blisko.app.ui.design.DsDialog
+import com.blisko.app.ui.design.DsIconButton
+import com.blisko.app.ui.design.DsSegmented
+import com.blisko.app.ui.design.DsSlider
+import com.blisko.app.ui.design.DsTextField
+import com.blisko.app.ui.theme.AppColors
+import com.blisko.app.ui.theme.AppIcons
+import com.blisko.app.ui.theme.AppTheme
+import kotlin.math.round
+import kotlin.math.roundToInt
+
+private fun roundToStep(v: Float, step: Float): Float = (round(v / step) * step)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SettingsScreen(
+    controller: AppController,
+    profile: UserProfile?,
+    settings: AppSettings,
+    net: NetState,
+) {
+    val colors = AppTheme.colors
+    var showEditProfile by remember { mutableStateOf(false) }
+    var showLogout by remember { mutableStateOf(false) }
+    var showReset by remember { mutableStateOf(false) }
+    val canDynamic = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(bottom = 28.dp),
+    ) {
+        item {
+            ScreenHeader(title = "Ustawienia", subtitle = "Dopasuj Blisko do siebie")
+        }
+
+        if (profile != null) {
+            item {
+                DsCard(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 14.dp, vertical = 6.dp),
+                    contentPadding = PaddingValues(16.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Avatar(name = profile.name, colorIndex = profile.avatarColor, size = 54.dp)
+                        Spacer(Modifier.width(14.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            AppText(
+                                text = profile.name,
+                                style = AppTextStyle.TITLE,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            AppText(
+                                text = (if (profile.method == AuthMethod.PHONE) "Telefon • " else "E-mail • ") + profile.identifier,
+                                style = AppTextStyle.CAPTION,
+                                color = colors.onSurfaceVariant,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (profile.status.isNotBlank()) {
+                                AppText(
+                                    text = profile.status,
+                                    style = AppTextStyle.CAPTION,
+                                    color = colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                        DsIconButton(
+                            onClick = { showEditProfile = true },
+                            icon = AppIcons.Edit,
+                            contentDescription = "Edytuj profil",
+                            background = colors.primaryContainer,
+                            tint = colors.onPrimaryContainer,
+                            size = 42.dp,
+                        )
+                    }
+                }
+            }
+        }
+
+        // ---------- Wygląd ----------
+        item {
+            Column(modifier = Modifier.padding(horizontal = 14.dp)) {
+                SettingsSection(title = "Wygląd") {
+                    AppText(
+                        text = "System designu",
+                        style = AppTextStyle.BODY,
+                        fontWeight = FontWeight.Medium,
+                        modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    ) {
+                        DesignSystem.entries.forEach { ds ->
+                            DesignCard(
+                                system = ds,
+                                colors = colors,
+                                selected = settings.design == ds,
+                                onClick = { controller.updateSettings { it.copy(design = ds) } },
+                                modifier = Modifier.weight(1f),
+                            )
+                        }
+                    }
+                    RowDivider()
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        AppText(text = "Motyw", style = AppTextStyle.BODY, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.height(8.dp))
+                        DsSegmented(
+                            options = ThemeMode.entries.map { it.label },
+                            selectedIndex = settings.themeMode.ordinal,
+                            onSelect = { index ->
+                                controller.updateSettings { it.copy(themeMode = ThemeMode.entries[index]) }
+                            },
+                        )
+                    }
+                    RowDivider()
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        AppText(text = "Paleta kolorów", style = AppTextStyle.BODY, fontWeight = FontWeight.Medium)
+                        AppText(
+                            text = if (settings.dynamicColor) "Paleta zastępcza, gdy dynamiczne kolory są niedostępne"
+                            else "Kolor bazowy, z którego powstaje cały motyw",
+                            style = AppTextStyle.CAPTION,
+                            color = colors.onSurfaceVariant,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        LazyRow(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                            items(PaletteId.entries) { palette ->
+                                PaletteSwatch(
+                                    palette = palette,
+                                    selected = settings.palette == palette,
+                                    onClick = { controller.updateSettings { it.copy(palette = palette) } },
+                                )
+                            }
+                        }
+                    }
+                    RowDivider()
+                    SettingSwitchRow(
+                        title = "Dynamiczne kolory",
+                        subtitle = if (canDynamic) "Kolory z tapety (Material You / Monet)"
+                        else "Wymaga Androida 12 lub nowszego",
+                        checked = settings.dynamicColor && canDynamic,
+                        enabled = canDynamic,
+                        onCheckedChange = { on -> controller.updateSettings { it.copy(dynamicColor = on) } },
+                    )
+                    RowDivider()
+                    SettingSwitchRow(
+                        title = "Czarny AMOLED",
+                        subtitle = "Czysta czerń tła w ciemnym motywie",
+                        checked = settings.amoledBlack,
+                        onCheckedChange = { on -> controller.updateSettings { it.copy(amoledBlack = on) } },
+                    )
+                    RowDivider()
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                AppText(text = "Rozmiar czcionki", style = AppTextStyle.BODY, fontWeight = FontWeight.Medium)
+                                AppText(
+                                    text = "Skaluje tekst w całej aplikacji",
+                                    style = AppTextStyle.CAPTION,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                            AppText(
+                                text = "${(settings.fontScale * 100).roundToInt()}%",
+                                style = AppTextStyle.LABEL,
+                                color = colors.primary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        DsSlider(
+                            value = settings.fontScale,
+                            onValueChange = { v ->
+                                controller.updateSettings {
+                                    it.copy(fontScale = roundToStep(v, 0.05f).coerceIn(0.85f, 1.30f))
+                                }
+                            },
+                            valueRange = 0.85f..1.30f,
+                            steps = 8,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    RowDivider()
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                AppText(text = "Zaokrąglenie rogów", style = AppTextStyle.BODY, fontWeight = FontWeight.Medium)
+                                AppText(
+                                    text = "Kształt kart, przycisków i pól",
+                                    style = AppTextStyle.CAPTION,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
+                            AppText(
+                                text = "${(settings.cornerScale * 100).roundToInt()}%",
+                                style = AppTextStyle.LABEL,
+                                color = colors.primary,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        DsSlider(
+                            value = settings.cornerScale,
+                            onValueChange = { v ->
+                                controller.updateSettings {
+                                    it.copy(cornerScale = roundToStep(v, 0.05f).coerceIn(0.6f, 1.4f))
+                                }
+                            },
+                            valueRange = 0.6f..1.4f,
+                            steps = 15,
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                    RowDivider()
+                    SettingSwitchRow(
+                        title = "Animacje",
+                        subtitle = "Sprężyste przejścia i ruch Material Expressive",
+                        checked = settings.animations,
+                        onCheckedChange = { on -> controller.updateSettings { it.copy(animations = on) } },
+                    )
+                }
+            }
+        }
+
+        // ---------- Czat ----------
+        item {
+            Column(modifier = Modifier.padding(horizontal = 14.dp)) {
+                SettingsSection(title = "Czat") {
+                    Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)) {
+                        AppText(text = "Styl bąbelków", style = AppTextStyle.BODY, fontWeight = FontWeight.Medium)
+                        Spacer(Modifier.height(8.dp))
+                        DsSegmented(
+                            options = BubbleStyle.entries.map { it.label },
+                            selectedIndex = settings.bubbleStyle.ordinal,
+                            onSelect = { index ->
+                                controller.updateSettings { it.copy(bubbleStyle = BubbleStyle.entries[index]) }
+                            },
+                        )
+                    }
+                    RowDivider()
+                    SettingSwitchRow(
+                        title = "Tapeta czatu",
+                        subtitle = "Delikatny wzór w tle rozmowy",
+                        checked = settings.chatWallpaper,
+                        onCheckedChange = { on -> controller.updateSettings { it.copy(chatWallpaper = on) } },
+                    )
+                    RowDivider()
+                    SettingSwitchRow(
+                        title = "Kompaktowa lista czatów",
+                        subtitle = "Mniejsza wysokość wierszy na liście",
+                        checked = settings.compactChats,
+                        onCheckedChange = { on -> controller.updateSettings { it.copy(compactChats = on) } },
+                    )
+                    RowDivider()
+                    SettingSwitchRow(
+                        title = "Format 24-godzinny",
+                        subtitle = "Godziny jak 14:30 zamiast 2:30 PM",
+                        checked = settings.time24h,
+                        onCheckedChange = { on -> controller.updateSettings { it.copy(time24h = on) } },
+                    )
+                    RowDivider()
+                    SettingSwitchRow(
+                        title = "Wskaźnik pisania",
+                        subtitle = "Pokazuj i wysyłaj „pisze...”",
+                        checked = settings.typingIndicator,
+                        onCheckedChange = { on -> controller.updateSettings { it.copy(typingIndicator = on) } },
+                    )
+                    RowDivider()
+                    SettingSwitchRow(
+                        title = "Potwierdzenia odczytu",
+                        subtitle = "Ptaszki zmieniają się po przeczytaniu wiadomości",
+                        checked = settings.readReceipts,
+                        onCheckedChange = { on -> controller.updateSettings { it.copy(readReceipts = on) } },
+                    )
+                    RowDivider()
+                    SettingSwitchRow(
+                        title = "Wysyłaj Enterem",
+                        subtitle = "Klawisz wysyłania od razu wysyła wiadomość",
+                        checked = settings.sendOnEnter,
+                        onCheckedChange = { on -> controller.updateSettings { it.copy(sendOnEnter = on) } },
+                    )
+                    RowDivider()
+                    SettingSwitchRow(
+                        title = "Odznaki nieprzeczytanych",
+                        subtitle = "Liczba na rozmowie i zakładce Czaty",
+                        checked = settings.showUnreadBadge,
+                        onCheckedChange = { on -> controller.updateSettings { it.copy(showUnreadBadge = on) } },
+                    )
+                }
+            }
+        }
+
+        // ---------- Powiadomienia ----------
+        item {
+            Column(modifier = Modifier.padding(horizontal = 14.dp)) {
+                SettingsSection(title = "Powiadomienia") {
+                    SettingSwitchRow(
+                        title = "Dźwięk nowej wiadomości",
+                        subtitle = "Krótki sygnał przy odbiorze",
+                        checked = settings.sounds,
+                        onCheckedChange = { on -> controller.updateSettings { it.copy(sounds = on) } },
+                    )
+                    RowDivider()
+                    SettingSwitchRow(
+                        title = "Wibracja",
+                        subtitle = "Delikatne wibrowanie przy odbiorze",
+                        checked = settings.vibration,
+                        onCheckedChange = { on -> controller.updateSettings { it.copy(vibration = on) } },
+                    )
+                }
+            }
+        }
+
+        // ---------- Sieć ----------
+        item {
+            Column(modifier = Modifier.padding(horizontal = 14.dp)) {
+                SettingsSection(title = "Sieć") {
+                    SettingSwitchRow(
+                        title = "Widoczność w sieci",
+                        subtitle = "Inne urządzenia mogą Cię znaleźć",
+                        checked = settings.discoverable,
+                        onCheckedChange = { controller.toggleDiscoverable(it) },
+                    )
+                    RowDivider()
+                    SettingRow(
+                        title = "Adres IP",
+                        subtitle = if (net.localIps.isEmpty()) "Brak połączenia z Wi-Fi" else net.localIps.joinToString(", "),
+                        leadingIcon = AppIcons.Wifi,
+                    )
+                    RowDivider()
+                    SettingRow(
+                        title = "Porty",
+                        subtitle = "${Wire.TCP_PORT} (wiadomości) • ${Wire.DISCOVERY_PORT} (wykrywanie)",
+                        leadingIcon = AppIcons.Bolt,
+                    )
+                    RowDivider()
+                    SettingRow(
+                        title = "Status nasłuchu",
+                        subtitle = when {
+                            net.serverError != null -> "Błąd serwera: ${net.serverError}"
+                            net.discoveryError != null -> "Błąd wykrywania: ${net.discoveryError}"
+                            net.serverRunning -> "Gotowy na wiadomości" + if (settings.discoverable) " • widoczny w sieci" else ""
+                            else -> "Uruchamianie..."
+                        },
+                        leadingIcon = AppIcons.Info,
+                    )
+                }
+            }
+        }
+
+        // ---------- Konto ----------
+        item {
+            Column(modifier = Modifier.padding(horizontal = 14.dp)) {
+                SettingsSection(title = "Konto") {
+                    SettingClickRow(
+                        title = "Edytuj profil",
+                        subtitle = "Imię, status i kolor awatara",
+                        leadingIcon = AppIcons.Person,
+                        onClick = { showEditProfile = true },
+                    )
+                    RowDivider()
+                    SettingClickRow(
+                        title = "Wyloguj i usuń konto",
+                        subtitle = "Usuwa profil i historię z tego urządzenia",
+                        leadingIcon = AppIcons.Logout,
+                        titleColor = colors.error,
+                        onClick = { showLogout = true },
+                    )
+                }
+            }
+        }
+
+        // ---------- O aplikacji ----------
+        item {
+            Column(modifier = Modifier.padding(horizontal = 14.dp)) {
+                SettingsSection(title = "O aplikacji") {
+                    SettingRow(
+                        title = "Blisko ${BuildConfig.VERSION_NAME}",
+                        subtitle = "Rozmównica LAN bez chmury, kont i reklam",
+                        leadingIcon = AppIcons.Chat,
+                    )
+                    RowDivider()
+                    SettingClickRow(
+                        title = "Resetuj ustawienia",
+                        subtitle = "Przywraca domyślne wartości wyglądu i sieci",
+                        leadingIcon = AppIcons.Refresh,
+                        onClick = { showReset = true },
+                    )
+                    RowDivider()
+                    SettingRow(
+                        title = "Wykrywanie urządzeń",
+                        subtitle = "UDP ${Wire.DISCOVERY_PORT} • wiadomości TCP ${Wire.TCP_PORT}",
+                        leadingIcon = AppIcons.Wifi,
+                    )
+                }
+                Spacer(Modifier.height(18.dp))
+                AppText(
+                    text = "Bez serwerów, bez chmury, bez kompromisów.",
+                    style = AppTextStyle.CAPTION,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.fillMaxWidth(),
+                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+                )
+            }
+        }
+    }
+
+    if (showEditProfile && profile != null) {
+        EditProfileDialog(
+            profile = profile,
+            onSave = { name, status, avatar ->
+                controller.updateProfile(name, status, avatar)
+                showEditProfile = false
+            },
+            onDismiss = { showEditProfile = false },
+        )
+    }
+
+    DsDialog(
+        show = showLogout,
+        title = "Wylogować się?",
+        text = "Profil i cała historia rozmów zostaną usunięte z tego urządzenia. Ustawienia wyglądu zostaną zapamiętane.",
+        confirmText = "Usuń konto",
+        dismissText = "Anuluj",
+        destructive = true,
+        onConfirm = {
+            showLogout = false
+            controller.logout()
+        },
+        onDismiss = { showLogout = false },
+    )
+
+    DsDialog(
+        show = showReset,
+        title = "Resetować ustawienia?",
+        text = "Wygląd, czaty i sieć wrócą do ustawień domyślnych. Konto i rozmowy zostaną.",
+        confirmText = "Resetuj",
+        dismissText = "Anuluj",
+        destructive = true,
+        onConfirm = {
+            showReset = false
+            controller.resetSettings()
+        },
+        onDismiss = { showReset = false },
+    )
+}
+
+@Composable
+private fun PaletteSwatch(
+    palette: PaletteId,
+    selected: Boolean,
+    onClick: () -> Unit,
+) {
+    val colors = AppTheme.colors
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.padding(horizontal = 3.dp),
+    ) {
+        ColorChoice(
+            color = Color(palette.seed),
+            selected = selected,
+            onClick = onClick,
+            size = 34.dp,
+        )
+        AppText(
+            text = palette.label,
+            style = AppTextStyle.CAPTION,
+            color = if (selected) colors.primary else colors.onSurfaceVariant,
+            fontWeight = if (selected) FontWeight.Bold else null,
+            maxLines = 1,
+        )
+    }
+}
+
+@Composable
+private fun DesignCard(
+    system: DesignSystem,
+    colors: AppColors,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val shape = RoundedCornerShape(18.dp)
+    Column(
+        modifier = modifier
+            .clip(shape)
+            .then(if (selected) Modifier.border(2.dp, colors.primary, shape) else Modifier.border(1.dp, colors.outlineVariant, shape))
+            .clickable(onClick = onClick)
+            .padding(9.dp),
+    ) {
+        DesignPreview(system = system, colors = colors)
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            AppText(
+                text = if (system == DesignSystem.MATERIAL) "Material 3" else "MIUIX",
+                style = AppTextStyle.LABEL,
+                fontWeight = FontWeight.Bold,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f),
+            )
+            if (selected) {
+                M3Icon(
+                    imageVector = AppIcons.Check,
+                    contentDescription = "Wybrany",
+                    modifier = Modifier.size(16.dp),
+                    tint = colors.primary,
+                )
+            }
+        }
+        AppText(
+            text = if (system == DesignSystem.MATERIAL) "Expressive" else "HyperOS",
+            style = AppTextStyle.CAPTION,
+            color = colors.primary,
+            fontWeight = FontWeight.SemiBold,
+        )
+        AppText(
+            text = system.tagline,
+            style = AppTextStyle.CAPTION,
+            color = colors.onSurfaceVariant,
+            maxLines = 2,
+            modifier = Modifier.padding(top = 2.dp),
+        )
+    }
+}
+
+@Composable
+private fun DesignPreview(system: DesignSystem, colors: AppColors) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(50.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(colors.surfaceContainerHigh)
+            .padding(9.dp),
+    ) {
+        when (system) {
+            DesignSystem.MATERIAL -> {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .size(28.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(listOf(colors.primary, colors.tertiary))),
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(start = 38.dp, end = 26.dp)
+                        .fillMaxWidth()
+                        .height(15.dp)
+                        .clip(RoundedCornerShape(50))
+                        .background(colors.primaryContainer),
+                )
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .size(13.dp)
+                        .clip(CircleShape)
+                        .background(colors.tertiary),
+                )
+            }
+            DesignSystem.MIUIX -> {
+                Row(
+                    modifier = Modifier.fillMaxSize(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(7.dp),
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(18.dp)
+                            .clip(RoundedCornerShape(50))
+                            .background(colors.primary),
+                    )
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(5.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(colors.primary.copy(alpha = 0.85f)),
+                        )
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth(0.65f)
+                                .height(7.dp)
+                                .clip(RoundedCornerShape(4.dp))
+                                .background(colors.primary.copy(alpha = 0.35f)),
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun EditProfileDialog(
+    profile: UserProfile,
+    onSave: (String, String, Int) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var name by rememberSaveable { mutableStateOf(profile.name) }
+    var status by rememberSaveable { mutableStateOf(profile.status) }
+    var avatar by rememberSaveable { mutableStateOf(profile.avatarColor) }
+    val colors = AppTheme.colors
+
+    DsDialog(
+        show = true,
+        title = "Edytuj profil",
+        confirmText = "Zapisz",
+        dismissText = "Anuluj",
+        onConfirm = {
+            if (name.trim().length >= 2) onSave(name.trim(), status.trim(), avatar)
+        },
+        onDismiss = onDismiss,
+        extraContent = {
+            Spacer(Modifier.height(8.dp))
+            DsTextField(
+                value = name,
+                onValueChange = { if (it.length <= 30) name = it },
+                placeholder = "Imię lub pseudonim",
+                leadingIcon = AppIcons.Person,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            DsTextField(
+                value = status,
+                onValueChange = { if (it.length <= 60) status = it },
+                placeholder = "Status (opcjonalnie)",
+                leadingIcon = AppIcons.Edit,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Avatar(name = name.ifBlank { "?" }, colorIndex = avatar, size = 44.dp)
+                Spacer(Modifier.width(10.dp))
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(0.dp)) {
+                    AvatarPalette.forEachIndexed { index, color ->
+                        ColorChoice(
+                            color = color,
+                            selected = avatar == index,
+                            onClick = { avatar = index },
+                            size = 26.dp,
+                        )
+                    }
+                }
+            }
+            if (name.trim().length < 2) {
+                AppText(
+                    text = "Imię musi mieć co najmniej 2 znaki",
+                    style = AppTextStyle.CAPTION,
+                    color = colors.error,
+                    modifier = Modifier.padding(top = 6.dp),
+                )
+            }
+        },
+    )
+}

@@ -1,0 +1,638 @@
+package com.blisko.app
+
+import android.app.Application
+import com.blisko.app.data.AppSettings
+import com.blisko.app.data.AuthMethod
+import com.blisko.app.data.Chat
+import com.blisko.app.data.ChatMessage
+import com.blisko.app.data.JsonCodec
+import com.blisko.app.data.ManualPeer
+import com.blisko.app.data.MessageStatus
+import com.blisko.app.data.NetState
+import com.blisko.app.data.Peer
+import com.blisko.app.data.UserProfile
+import com.blisko.app.net.DiscoveredPeer
+import com.blisko.app.net.LanDiscovery
+import com.blisko.app.net.LanMessenger
+import com.blisko.app.net.NetEvent
+import com.blisko.app.net.NetInfo
+import com.blisko.app.net.PongInfo
+import com.blisko.app.net.SelfInfo
+import com.blisko.app.net.Wire
+import com.blisko.app.util.Feedback
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.Executors
+
+class AppController(private val app: Application) {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val persistScope = CoroutineScope(
+        SupervisorJob() + Executors.newSingleThreadExecutor { r ->
+            Thread(r, "blisko-store").apply { isDaemon = true }
+        }.asCoroutineDispatcher(),
+    )
+
+    private val profileFile = File(app.filesDir, "profile.json")
+    private val settingsFile = File(app.filesDir, "settings.json")
+    private val chatsFile = File(app.filesDir, "chats.json")
+
+    private val _profile = MutableStateFlow(loadProfile())
+    val profile: StateFlow<UserProfile?> = _profile.asStateFlow()
+
+    private val _settings = MutableStateFlow(loadSettings())
+    val settings: StateFlow<AppSettings> = _settings.asStateFlow()
+
+    private val _chats = MutableStateFlow(loadChats())
+    val chats: StateFlow<Map<String, Chat>> = _chats.asStateFlow()
+
+    private val _peers = MutableStateFlow<Map<String, Peer>>(emptyMap())
+    val peers: StateFlow<Map<String, Peer>> = _peers.asStateFlow()
+
+    private val _typing = MutableStateFlow<Set<String>>(emptySet())
+    val typing: StateFlow<Set<String>> = _typing.asStateFlow()
+
+    private val _net = MutableStateFlow(NetState())
+    val net: StateFlow<NetState> = _net.asStateFlow()
+
+    private val _manualProbing = MutableStateFlow(false)
+    val manualProbing: StateFlow<Boolean> = _manualProbing.asStateFlow()
+
+    private var discovery: LanDiscovery? = null
+    private var messenger: LanMessenger? = null
+    private var tickerJob: Job? = null
+    private var started = false
+
+    private val typingSince = mutableMapOf<String, Long>()
+    private val typingSent = mutableMapOf<String, Pair<Boolean, Long>>()
+
+    init {
+        if (_profile.value != null) start()
+    }
+
+    // ---------- account ----------
+
+    fun register(name: String, method: AuthMethod, identifier: String, status: String, avatarColor: Int) {
+        val profile = UserProfile(
+            id = UUID.randomUUID().toString(),
+            name = name.trim(),
+            method = method,
+            identifier = identifier.trim(),
+            status = status.trim(),
+            avatarColor = avatarColor.coerceIn(0, 7),
+            createdAt = System.currentTimeMillis(),
+        )
+        _profile.value = profile
+        persistProfile()
+        start()
+    }
+
+    fun updateProfile(name: String, status: String, avatarColor: Int) {
+        val p = _profile.value ?: return
+        val updated = p.copy(name = name.trim().ifEmpty { p.name }, status = status.trim(), avatarColor = avatarColor.coerceIn(0, 7))
+        if (updated == p) return
+        _profile.value = updated
+        persistProfile()
+        discovery?.probe()
+    }
+
+    fun logout() {
+        stop()
+        _profile.value = null
+        _chats.value = emptyMap()
+        _peers.value = emptyMap()
+        _typing.value = emptySet()
+        typingSince.clear()
+        typingSent.clear()
+        persistScope.launch {
+            runCatching { profileFile.delete() }
+            runCatching { chatsFile.delete() }
+        }
+    }
+
+    // ---------- settings ----------
+
+    fun updateSettings(transform: (AppSettings) -> AppSettings) {
+        val old = _settings.value
+        val new = transform(old)
+        if (new == old) return
+        _settings.value = new
+        persistScope.launch {
+            runCatching { settingsFile.writeText(JsonCodec.settingsToJson(new).toString()) }
+        }
+        if (old.discoverable != new.discoverable && started) {
+            if (new.discoverable) discovery?.start() else discovery?.stop()
+        }
+    }
+
+    fun resetSettings() {
+        val new = AppSettings()
+        val old = _settings.value
+        _settings.value = new
+        persistScope.launch {
+            runCatching { settingsFile.writeText(JsonCodec.settingsToJson(new).toString()) }
+        }
+        if (old.discoverable != new.discoverable && started) {
+            if (new.discoverable) discovery?.start() else discovery?.stop()
+        }
+    }
+
+    // ---------- networking lifecycle ----------
+
+    private fun selfInfo(): SelfInfo {
+        val p = _profile.value
+        return if (p == null) SelfInfo("", "", "", 0)
+        else SelfInfo(p.id, p.name, p.status, p.avatarColor, Wire.TCP_PORT)
+    }
+
+    private fun start() {
+        if (started || _profile.value == null) return
+        started = true
+        messenger = LanMessenger(scope, ::selfInfo, ::onNetEvent, ::onServerState).also { it.start() }
+        discovery = LanDiscovery(app, scope, ::selfInfo, ::onPeer, ::onBye, ::onDiscoveryState)
+        if (_settings.value.discoverable) discovery?.start()
+        refreshLocalIps()
+        settings.value.manualPeers.forEach { pingManual(it) }
+        tickerJob?.cancel()
+        tickerJob = scope.launch {
+            var tick = 0
+            while (isActive && started) {
+                delay(2000)
+                tick++
+                expirePeers()
+                expireTyping()
+                refreshLocalIps()
+                if (tick % 5 == 0) {
+                    settings.value.manualPeers.forEach { pingManual(it) }
+                }
+            }
+        }
+    }
+
+    private fun stop() {
+        started = false
+        tickerJob?.cancel()
+        tickerJob = null
+        discovery?.stop()
+        discovery = null
+        messenger?.stop()
+        messenger = null
+        _net.value = NetState()
+        _typing.value = emptySet()
+        typingSince.clear()
+    }
+
+    fun refreshNetwork() {
+        discovery?.probe()
+        refreshLocalIps()
+        settings.value.manualPeers.forEach { pingManual(it) }
+    }
+
+    fun toggleDiscoverable(on: Boolean) {
+        updateSettings { it.copy(discoverable = on) }
+    }
+
+    private fun refreshLocalIps() {
+        val ips = NetInfo.localIpv4Addresses()
+        if (_net.value.localIps != ips) _net.update { it.copy(localIps = ips) }
+    }
+
+    private fun onDiscoveryState(running: Boolean, error: String?) {
+        _net.update { it.copy(discoveryRunning = running, discoveryError = error) }
+    }
+
+    private fun onServerState(running: Boolean, error: String?) {
+        _net.update { it.copy(serverRunning = running, serverError = error) }
+    }
+
+    // ---------- discovery callbacks ----------
+
+    private fun onPeer(d: DiscoveredPeer) {
+        val now = System.currentTimeMillis()
+        _peers.update { map ->
+            val existing = map[d.id]
+            val peer = if (existing != null) {
+                existing.copy(
+                    name = d.name,
+                    status = d.status,
+                    avatarColor = d.avatar,
+                    ip = d.ip,
+                    port = d.tcpPort,
+                    lastSeen = now,
+                    online = true,
+                )
+            } else {
+                Peer(d.id, d.name, d.status, d.avatar, d.ip, d.tcpPort, now, online = true)
+            }
+            map + (d.id to peer)
+        }
+        updateChatMeta(d.id, d.name, d.status, d.avatar, d.ip, d.tcpPort)
+    }
+
+    private fun onBye(id: String) {
+        _peers.update { map ->
+            val existing = map[id] ?: return@update map
+            map + (id to existing.copy(online = false))
+        }
+        clearTyping(id)
+    }
+
+    private fun expirePeers() {
+        val now = System.currentTimeMillis()
+        val chats = _chats.value
+        var changed = false
+        val out = LinkedHashMap<String, Peer>()
+        for ((id, p) in _peers.value) {
+            var np = p
+            if (p.online && now - p.lastSeen > ONLINE_TIMEOUT_MS) {
+                np = p.copy(online = false)
+                changed = true
+            }
+            val keep = np.online || np.manual || chats.containsKey(id)
+            if (!keep && now - np.lastSeen > FORGET_MS) {
+                changed = true
+                continue
+            }
+            out[id] = np
+        }
+        if (changed) _peers.value = out
+    }
+
+    // ---------- manual peers ----------
+
+    suspend fun probeManual(ip: String, port: Int): PongInfo? = withContext(Dispatchers.IO) {
+        messenger?.ping(ip.trim(), port)
+    }
+
+    fun addManualPeer(ip: String, port: Int, info: PongInfo): Peer? {
+        val me = _profile.value ?: return null
+        if (info.id == me.id) return null
+        if (_settings.value.manualPeers.none { it.ip == ip && it.port == port }) {
+            updateSettings { it.copy(manualPeers = it.manualPeers + ManualPeer(ip, port)) }
+        }
+        val now = System.currentTimeMillis()
+        val existing = _peers.value[info.id]
+        val peer = existing?.copy(
+            name = info.name,
+            status = info.status,
+            avatarColor = info.avatar,
+            ip = ip,
+            port = info.tcpPort,
+            lastSeen = now,
+            online = true,
+        ) ?: Peer(info.id, info.name, info.status, info.avatar, ip, info.tcpPort, now, online = true, manual = true)
+        _peers.update { map -> map + (info.id to peer) }
+        updateChatMeta(info.id, info.name, info.status, info.avatar, ip, info.tcpPort)
+        return peer
+    }
+
+    fun removeManualPeer(peer: ManualPeer) {
+        updateSettings { it.copy(manualPeers = it.manualPeers.filterNot { p -> p.ip == peer.ip && p.port == peer.port }) }
+        refreshNetwork()
+    }
+
+    private fun pingManual(addr: ManualPeer) {
+        scope.launch {
+            val info = messenger?.ping(addr.ip, addr.port) ?: return@launch
+            val me = _profile.value ?: return@launch
+            if (info.id == me.id) return@launch
+            val now = System.currentTimeMillis()
+            _peers.update { map ->
+                val existing = map[info.id]
+                val peer = existing?.copy(
+                    name = info.name,
+                    status = info.status,
+                    avatarColor = info.avatar,
+                    ip = addr.ip,
+                    port = info.tcpPort,
+                    lastSeen = now,
+                    online = true,
+                ) ?: Peer(info.id, info.name, info.status, info.avatar, addr.ip, info.tcpPort, now, online = true, manual = true)
+                map + (info.id to peer)
+            }
+            updateChatMeta(info.id, info.name, info.status, info.avatar, addr.ip, info.tcpPort)
+        }
+    }
+
+    // ---------- chats ----------
+
+    fun ensureChat(peer: Peer) {
+        val existing = _chats.value[peer.id]
+        if (existing == null) {
+            _chats.value = _chats.value + (
+                peer.id to Chat(
+                    peerId = peer.id,
+                    peerName = peer.name,
+                    peerStatus = peer.status,
+                    peerAvatar = peer.avatarColor,
+                    peerIp = peer.ip,
+                    peerPort = peer.port,
+                    messages = emptyList(),
+                )
+                )
+            persistChats()
+        } else {
+            val fresh = existing.copy(
+                peerName = peer.name.ifEmpty { existing.peerName },
+                peerStatus = peer.status,
+                peerAvatar = peer.avatarColor,
+                peerIp = peer.ip.ifEmpty { existing.peerIp },
+                peerPort = peer.port,
+            )
+            if (fresh != existing) {
+                _chats.value = _chats.value + (peer.id to fresh)
+                persistChats()
+            }
+        }
+    }
+
+    fun deleteChat(peerId: String) {
+        if (!_chats.value.containsKey(peerId)) return
+        _chats.value = _chats.value - peerId
+        typingSent.remove(peerId)
+        clearTyping(peerId)
+        persistChats()
+    }
+
+    private fun updateChatMeta(id: String, name: String, status: String, avatar: Int, ip: String, port: Int) {
+        val c = _chats.value[id] ?: return
+        val nc = c.copy(
+            peerName = name.ifEmpty { c.peerName },
+            peerStatus = status,
+            peerAvatar = avatar,
+            peerIp = ip.ifEmpty { c.peerIp },
+            peerPort = if (port > 0) port else c.peerPort,
+        )
+        if (nc != c) {
+            _chats.value = _chats.value + (id to nc)
+            persistChats()
+        }
+    }
+
+    fun sendMessage(peerId: String, text: String) {
+        val me = selfInfo()
+        if (me.id.isEmpty()) return
+        val body = text.trim()
+        if (body.isEmpty()) return
+        val chat = _chats.value[peerId] ?: return
+        val msg = ChatMessage(
+            id = UUID.randomUUID().toString(),
+            fromMe = true,
+            text = body,
+            timestamp = System.currentTimeMillis(),
+            status = MessageStatus.SENDING,
+        )
+        _chats.update { map ->
+            val c = map[peerId] ?: return@update map
+            map + (peerId to c.copy(messages = c.messages + msg))
+        }
+        persistChats()
+        notifyTyping(peerId, false)
+        val payload = Wire.msg(msg.id, me, peerId, body, msg.timestamp)
+        scope.launch {
+            var ok = messenger?.sendMessage(chat.peerIp, chat.peerPort, payload) ?: false
+            if (!ok) {
+                delay(900)
+                val fresh = _chats.value[peerId]
+                if (fresh != null) {
+                    ok = messenger?.sendMessage(fresh.peerIp, fresh.peerPort, payload) ?: false
+                }
+            }
+            setMessageStatus(peerId, msg.id, if (ok) MessageStatus.DELIVERED else MessageStatus.FAILED)
+        }
+    }
+
+    private fun setMessageStatus(peerId: String, messageId: String, status: MessageStatus) {
+        var changed = false
+        _chats.update { map ->
+            val c = map[peerId] ?: return@update map
+            val msgs = c.messages.map { m ->
+                if (m.id == messageId && shouldAdvance(m.status, status)) {
+                    changed = true
+                    m.copy(status = status)
+                } else m
+            }
+            if (changed) map + (peerId to c.copy(messages = msgs)) else map
+        }
+        if (changed) persistChats()
+    }
+
+    private fun shouldAdvance(current: MessageStatus, next: MessageStatus): Boolean {
+        if (current == next) return false
+        if (next == MessageStatus.FAILED) return current == MessageStatus.SENDING
+        return rank(next) > rank(current)
+    }
+
+    private fun rank(s: MessageStatus): Int = when (s) {
+        MessageStatus.SENDING -> 0
+        MessageStatus.FAILED -> 1
+        MessageStatus.SENT -> 1
+        MessageStatus.DELIVERED -> 2
+        MessageStatus.READ -> 3
+    }
+
+    fun markRead(peerId: String) {
+        val chat = _chats.value[peerId] ?: return
+        val unread = chat.messages.filter { !it.fromMe && it.status != MessageStatus.READ }
+        if (unread.isEmpty()) return
+        val updated = chat.copy(
+            messages = chat.messages.map { m ->
+                if (!m.fromMe && m.status != MessageStatus.READ) m.copy(status = MessageStatus.READ) else m
+            },
+        )
+        _chats.value = _chats.value + (peerId to updated)
+        persistChats()
+        if (_settings.value.readReceipts) {
+            val payload = Wire.read(unread.map { it.id })
+            val ip = updated.peerIp
+            val port = updated.peerPort
+            scope.launch { messenger?.sendRead(ip, port, payload) }
+        }
+    }
+
+    // ---------- typing ----------
+
+    fun notifyTyping(peerId: String, typing: Boolean) {
+        val me = _profile.value ?: return
+        if (!_settings.value.typingIndicator) return
+        val chat = _chats.value[peerId] ?: return
+        val now = System.currentTimeMillis()
+        val last = typingSent[peerId]
+        if (typing) {
+            if (last != null && last.first && now - last.second < 2000) return
+        } else {
+            if (last == null || !last.first) return
+        }
+        typingSent[peerId] = typing to now
+        val payload = Wire.typing(me.id, typing)
+        val ip = chat.peerIp
+        val port = chat.peerPort
+        scope.launch { messenger?.sendTyping(ip, port, payload) }
+    }
+
+    private fun onRemoteTyping(from: String, on: Boolean) {
+        if (!_settings.value.typingIndicator) return
+        if (on) {
+            typingSince[from] = System.currentTimeMillis()
+            if (from !in _typing.value) _typing.value = _typing.value + from
+        } else {
+            clearTyping(from)
+        }
+    }
+
+    private fun clearTyping(id: String) {
+        typingSince.remove(id)
+        if (id in _typing.value) _typing.value = _typing.value - id
+    }
+
+    private fun expireTyping() {
+        if (typingSince.isEmpty()) return
+        val now = System.currentTimeMillis()
+        val stale = typingSince.filterValues { now - it > TYPING_TIMEOUT_MS }.keys
+        if (stale.isEmpty()) return
+        stale.forEach { typingSince.remove(it) }
+        _typing.value = _typing.value - stale
+    }
+
+    // ---------- incoming network events ----------
+
+    private fun onNetEvent(event: NetEvent) {
+        when (event) {
+            is NetEvent.Message -> onIncomingMessage(event)
+            is NetEvent.Read -> onRemoteRead(event.ids)
+            is NetEvent.Typing -> onRemoteTyping(event.from, event.on)
+        }
+    }
+
+    private fun onIncomingMessage(m: NetEvent.Message) {
+        val me = _profile.value ?: return
+        if (m.from == me.id) return
+        val text = m.text
+        if (text.isBlank()) return
+        val existing = _chats.value[m.from]
+        if (existing != null && existing.messages.any { it.id == m.id }) return
+        val now = System.currentTimeMillis()
+        val msg = ChatMessage(
+            id = m.id,
+            fromMe = false,
+            text = text,
+            timestamp = if (m.ts > 0) m.ts else now,
+            status = MessageStatus.DELIVERED,
+        )
+        val tcpPort = if (m.tcpPort > 0) m.tcpPort else Wire.TCP_PORT
+        val fresh = existing?.copy(
+            peerName = m.name.ifEmpty { existing.peerName },
+            peerAvatar = m.avatar,
+            peerIp = m.ip.ifEmpty { existing.peerIp },
+            peerPort = tcpPort,
+            messages = existing.messages + msg,
+        ) ?: Chat(
+            peerId = m.from,
+            peerName = m.name.ifEmpty { "Nieznany" },
+            peerStatus = "",
+            peerAvatar = m.avatar,
+            peerIp = m.ip,
+            peerPort = tcpPort,
+            messages = listOf(msg),
+        )
+        _chats.value = _chats.value + (m.from to fresh)
+        persistChats()
+
+        _peers.update { map ->
+            val p = map[m.from]
+            val peer = p?.copy(
+                name = m.name.ifEmpty { p.name },
+                avatarColor = m.avatar,
+                ip = m.ip.ifEmpty { p.ip },
+                port = tcpPort,
+                lastSeen = now,
+                online = true,
+            ) ?: Peer(m.from, m.name.ifEmpty { "Nieznany" }, "", m.avatar, m.ip, tcpPort, now, online = true)
+            map + (m.from to peer)
+        }
+        clearTyping(m.from)
+        val s = _settings.value
+        if (s.sounds || s.vibration) Feedback.incoming(app, s.sounds, s.vibration)
+    }
+
+    private fun onRemoteRead(ids: List<String>) {
+        if (ids.isEmpty()) return
+        val idSet = ids.toSet()
+        var changed = false
+        _chats.update { map ->
+            var any = false
+            val out = LinkedHashMap<String, Chat>()
+            for ((pid, chat) in map) {
+                if (chat.messages.none { it.fromMe && it.id in idSet && it.status != MessageStatus.READ }) {
+                    out[pid] = chat
+                    continue
+                }
+                val msgs = chat.messages.map { m ->
+                    if (m.fromMe && m.id in idSet && m.status != MessageStatus.READ) {
+                        any = true
+                        m.copy(status = MessageStatus.READ)
+                    } else m
+                }
+                out[pid] = chat.copy(messages = msgs)
+            }
+            if (any) {
+                changed = true
+                out
+            } else map
+        }
+        if (changed) persistChats()
+    }
+
+    // ---------- persistence ----------
+
+    private fun loadProfile(): UserProfile? = runCatching {
+        if (!profileFile.exists()) return null
+        val o = JSONObject(profileFile.readText())
+        val p = JsonCodec.profileFromJson(o)
+        if (p.id.isEmpty()) null else p
+    }.getOrNull()
+
+    private fun loadSettings(): AppSettings = runCatching {
+        if (!settingsFile.exists()) return AppSettings()
+        JsonCodec.settingsFromJson(JSONObject(settingsFile.readText()))
+    }.getOrDefault(AppSettings())
+
+    private fun loadChats(): Map<String, Chat> = runCatching {
+        if (!chatsFile.exists()) return emptyMap()
+        JsonCodec.chatsFromJson(JSONObject(chatsFile.readText()))
+    }.getOrDefault(emptyMap())
+
+    private fun persistProfile() {
+        val p = _profile.value ?: return
+        persistScope.launch {
+            runCatching { profileFile.writeText(JsonCodec.profileToJson(p).toString()) }
+        }
+    }
+
+    private fun persistChats() {
+        val snapshot = _chats.value
+        persistScope.launch {
+            runCatching { chatsFile.writeText(JsonCodec.chatsToJson(snapshot).toString()) }
+        }
+    }
+
+    companion object {
+        private const val ONLINE_TIMEOUT_MS = 9000L
+        private const val FORGET_MS = 30000L
+        private const val TYPING_TIMEOUT_MS = 6000L
+    }
+}
