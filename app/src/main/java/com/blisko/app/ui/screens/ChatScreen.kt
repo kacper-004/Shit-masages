@@ -12,16 +12,34 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -66,12 +84,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -103,6 +124,7 @@ import com.blisko.app.ui.design.DsLoading
 import com.blisko.app.ui.design.DsScaffold
 import com.blisko.app.ui.design.DsTextField
 import com.blisko.app.ui.design.DsTopBar
+import com.blisko.app.ui.design.rememberPressScale
 import com.blisko.app.ui.theme.AppColors
 import com.blisko.app.ui.theme.AppIcons
 import com.blisko.app.ui.theme.AppTheme
@@ -112,6 +134,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
 import java.io.File
+import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.sin
 
@@ -137,6 +160,16 @@ fun ChatScreen(
     var recordSeconds by remember { mutableIntStateOf(0) }
     val recorder = remember { VoiceRecorder(context) }
     val listState = rememberLazyListState()
+    val pulseTransition = rememberInfiniteTransition(label = "recordingPulse")
+    val pulse by pulseTransition.animateFloat(
+        initialValue = 0.35f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(700, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
+        label = "pulse",
+    )
 
     BackHandler(onBack = onBack)
 
@@ -271,7 +304,15 @@ fun ChatScreen(
                     )
                     ChatWallpaper(colors = colors)
                 }
-                if (messageCount == 0) {
+                androidx.compose.animation.AnimatedVisibility(
+                    visible = messageCount == 0,
+                    enter = fadeIn(tween(300)) + scaleIn(
+                        initialScale = 0.92f,
+                        animationSpec = spring(dampingRatio = 0.7f, stiffness = 300f),
+                    ),
+                    exit = fadeOut(tween(160)) + scaleOut(targetScale = 0.94f, animationSpec = tween(180)),
+                    modifier = Modifier.fillMaxSize(),
+                ) {
                     Column(
                         modifier = Modifier
                             .fillMaxSize()
@@ -281,15 +322,20 @@ fun ChatScreen(
                     ) {
                         Box(
                             modifier = Modifier
-                                .size(76.dp)
+                                .size(84.dp)
                                 .clip(CircleShape)
-                                .background(colors.primaryContainer),
+                                .background(
+                                    androidx.compose.ui.graphics.Brush.linearGradient(
+                                        listOf(colors.primaryContainer, colors.tertiaryContainer),
+                                    ),
+                                )
+                                .border(1.dp, Color.White.copy(alpha = 0.25f), CircleShape),
                             contentAlignment = Alignment.Center,
                         ) {
                             M3Icon(
                                 imageVector = AppIcons.Lock,
                                 contentDescription = null,
-                                modifier = Modifier.size(32.dp),
+                                modifier = Modifier.size(34.dp),
                                 tint = colors.onPrimaryContainer,
                             )
                         }
@@ -316,18 +362,34 @@ fun ChatScreen(
                 ) {
                     if (isTyping) {
                         item(key = "__typing__") {
-                            TypingBubble(cornerScale = settings.cornerScale)
+                            Box(
+                                modifier = Modifier.animateItem(
+                                    fadeInSpec = tween(220),
+                                    fadeOutSpec = tween(140),
+                                    placementSpec = spring(dampingRatio = 0.8f, stiffness = 420f),
+                                ),
+                            ) {
+                                TypingBubble(cornerScale = settings.cornerScale)
+                            }
                         }
                     }
                     items(chat.messages.asReversed(), key = { it.id }) { msg ->
-                        MessageBubble(
-                            msg = msg,
-                            style = settings.bubbleStyle,
-                            cornerScale = settings.cornerScale,
-                            use24h = settings.time24h,
-                            mediaFile = controller.mediaFileFor(msg),
-                            context = context,
-                        )
+                        Box(
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = tween(260),
+                                fadeOutSpec = tween(160),
+                                placementSpec = spring(dampingRatio = 0.8f, stiffness = 420f),
+                            ),
+                        ) {
+                            MessageBubble(
+                                msg = msg,
+                                style = settings.bubbleStyle,
+                                cornerScale = settings.cornerScale,
+                                use24h = settings.time24h,
+                                mediaFile = controller.mediaFileFor(msg),
+                                context = context,
+                            )
+                        }
                     }
                 }
             }
@@ -343,7 +405,11 @@ fun ChatScreen(
                         .height(1.dp)
                         .background(colors.divider.copy(alpha = 0.5f)),
                 )
-                if (showEmoji) {
+                AnimatedVisibility(
+                    visible = showEmoji,
+                    enter = expandVertically(animationSpec = spring(dampingRatio = 0.82f, stiffness = 380f)) + fadeIn(tween(200)),
+                    exit = shrinkVertically(animationSpec = tween(200)) + fadeOut(tween(140)),
+                ) {
                     EmojiPanel(onPick = { emoji ->
                         draft = draft + emoji
                         controller.notifyTyping(peerId, true)
@@ -370,12 +436,18 @@ fun ChatScreen(
                                 .height(50.dp)
                                 .clip(RoundedCornerShape(25.dp))
                                 .background(colors.surfaceContainerHigh)
+                                .border(1.dp, colors.error.copy(alpha = 0.35f), RoundedCornerShape(25.dp))
                                 .padding(horizontal = 16.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(
                                 modifier = Modifier
                                     .size(10.dp)
+                                    .graphicsLayer {
+                                        scaleX = 0.75f + 0.45f * pulse
+                                        scaleY = 0.75f + 0.45f * pulse
+                                        alpha = pulse
+                                    }
                                     .clip(CircleShape)
                                     .background(colors.error),
                             )
@@ -398,21 +470,15 @@ fun ChatScreen(
                             )
                         }
                         Spacer(Modifier.width(8.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(50.dp)
-                                .clip(CircleShape)
-                                .background(colors.primary)
-                                .clickable { stopRecording(true) },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            M3Icon(
-                                imageVector = AppIcons.Send,
-                                contentDescription = "Wyślij głosówkę",
-                                modifier = Modifier.size(22.dp),
-                                tint = colors.onPrimary,
-                            )
-                        }
+                        BarIconButton(
+                            icon = AppIcons.Send,
+                            contentDescription = "Wyślij głosówkę",
+                            tint = colors.onPrimary,
+                            background = colors.primary,
+                            size = 50.dp,
+                            elevated = true,
+                            onClick = { stopRecording(true) },
+                        )
                     } else {
                         DsTextField(
                             value = draft,
@@ -431,40 +497,54 @@ fun ChatScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                         val canSend = draft.isNotBlank()
-                        if (canSend) {
-                            Box(
-                                modifier = Modifier
-                                    .size(50.dp)
-                                    .clip(CircleShape)
-                                    .background(colors.primary)
-                                    .clickable { send() },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                M3Icon(
-                                    imageVector = AppIcons.Send,
-                                    contentDescription = "Wyślij",
-                                    modifier = Modifier.size(22.dp),
-                                    tint = colors.onPrimary,
-                                )
+                        AnimatedContent(
+                            targetState = canSend,
+                            transitionSpec = {
+                                (fadeIn(tween(180)) + scaleIn(
+                                    initialScale = 0.7f,
+                                    animationSpec = spring(dampingRatio = 0.55f, stiffness = 500f),
+                                )) togetherWith
+                                    (fadeOut(tween(110)) + scaleOut(targetScale = 0.7f, animationSpec = tween(130)))
+                            },
+                            modifier = Modifier.animateContentSize(
+                                animationSpec = spring(dampingRatio = 0.8f, stiffness = 450f),
+                            ),
+                            label = "inputActions",
+                        ) { sendable ->
+                            if (sendable) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    BarIconButton(
+                                        icon = AppIcons.Send,
+                                        contentDescription = "Wyślij",
+                                        tint = colors.onPrimary,
+                                        background = colors.primary,
+                                        size = 50.dp,
+                                        elevated = true,
+                                        onClick = { send() },
+                                    )
+                                }
+                            } else {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    BarIconButton(
+                                        icon = AppIcons.Attach,
+                                        contentDescription = "Załącznik",
+                                        tint = colors.onSurfaceVariant,
+                                        background = colors.surfaceContainerHigh,
+                                        size = 46.dp,
+                                        onClick = { showAttach = true },
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    BarIconButton(
+                                        icon = AppIcons.Mic,
+                                        contentDescription = "Nagraj głosówkę",
+                                        tint = colors.onPrimary,
+                                        background = colors.primary,
+                                        size = 46.dp,
+                                        elevated = true,
+                                        onClick = { startRecording() },
+                                    )
+                                }
                             }
-                        } else {
-                            BarIconButton(
-                                icon = AppIcons.Attach,
-                                contentDescription = "Załącznik",
-                                tint = colors.onSurfaceVariant,
-                                background = colors.surfaceContainerHigh,
-                                size = 46.dp,
-                                onClick = { showAttach = true },
-                            )
-                            Spacer(Modifier.width(6.dp))
-                            BarIconButton(
-                                icon = AppIcons.Mic,
-                                contentDescription = "Nagraj głosówkę",
-                                tint = colors.onPrimary,
-                                background = colors.primary,
-                                size = 46.dp,
-                                onClick = { startRecording() },
-                            )
                         }
                     }
                 }
@@ -539,14 +619,43 @@ private fun BarIconButton(
     tint: Color,
     background: Color,
     size: Dp = 42.dp,
+    elevated: Boolean = false,
     onClick: () -> Unit,
 ) {
+    val colors = AppTheme.colors
+    val interaction = remember { MutableInteractionSource() }
+    val scale = rememberPressScale(interaction, 0.88f)
+    val bg by animateColorAsState(
+        targetValue = background,
+        animationSpec = tween(220),
+        label = "barBg",
+    )
     Box(
         modifier = Modifier
             .size(size)
+            .then(
+                if (elevated) {
+                    Modifier.shadow(
+                        elevation = 8.dp,
+                        shape = CircleShape,
+                        ambientColor = colors.primary.copy(alpha = 0.35f),
+                        spotColor = colors.primary.copy(alpha = 0.45f),
+                    )
+                } else {
+                    Modifier
+                },
+            )
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            }
             .clip(CircleShape)
-            .background(background)
-            .clickable(onClick = onClick),
+            .background(bg)
+            .clickable(
+                interactionSource = interaction,
+                indication = LocalIndication.current,
+                onClick = onClick,
+            ),
         contentAlignment = Alignment.Center,
     ) {
         M3Icon(
@@ -651,8 +760,32 @@ private fun MessageBubble(
         Column(
             modifier = Modifier
                 .widthIn(max = maxBubbleWidth)
+                .then(
+                    if (msg.fromMe) {
+                        Modifier.shadow(
+                            elevation = 6.dp,
+                            shape = shape,
+                            ambientColor = colors.primary.copy(alpha = 0.30f),
+                            spotColor = colors.primary.copy(alpha = 0.38f),
+                        )
+                    } else {
+                        Modifier
+                    },
+                )
                 .clip(shape)
-                .background(bg)
+                .then(
+                    if (msg.fromMe) {
+                        Modifier.background(
+                            androidx.compose.ui.graphics.Brush.linearGradient(
+                                listOf(colors.primary, lerp(colors.primary, colors.secondary, 0.38f)),
+                            ),
+                        )
+                    } else {
+                        Modifier
+                            .background(bg)
+                            .border(1.dp, colors.outlineVariant.copy(alpha = 0.35f), shape)
+                    },
+                )
                 .padding(horizontal = 14.dp, vertical = 8.dp),
         ) {
             when (msg.kind) {
@@ -850,6 +983,7 @@ private fun VoiceMessage(msg: ChatMessage, file: File?, fg: Color, metaColor: Co
         Column(modifier = Modifier.weight(1f)) {
             VoiceWave(
                 progress = progress,
+                playing = playing,
                 color = fg,
                 modifier = Modifier.fillMaxWidth().height(22.dp),
             )
@@ -875,14 +1009,32 @@ private fun formatDuration(ms: Long): String {
 }
 
 @Composable
-private fun VoiceWave(progress: Float, color: Color, modifier: Modifier) {
+private fun VoiceWave(progress: Float, playing: Boolean, color: Color, modifier: Modifier) {
+    val phase = if (playing) {
+        val transition = rememberInfiniteTransition(label = "wave")
+        val p by transition.animateFloat(
+            initialValue = 0f,
+            targetValue = (2f * PI).toFloat(),
+            animationSpec = infiniteRepeatable(tween(1200, easing = LinearEasing)),
+            label = "wavePhase",
+        )
+        p
+    } else {
+        0f
+    }
     Canvas(modifier) {
         val bars = 24
         val gap = 2.dp.toPx()
         val barW = ((size.width - gap * (bars - 1)) / bars).coerceAtLeast(1.5f)
         for (i in 0 until bars) {
             val t = i / (bars - 1f)
-            val h = (0.28f + 0.72f * abs(sin((i + 1) * 1.7f))) * size.height
+            val base = 0.28f + 0.72f * abs(sin((i + 1) * 1.7f))
+            val live = if (playing) {
+                (base * (0.72f + 0.28f * abs(sin(phase + i * 0.85f)))).coerceIn(0.16f, 1f)
+            } else {
+                base
+            }
+            val h = live * size.height
             val x = i * (barW + gap)
             val alpha = if (t <= progress) 1f else 0.35f
             drawRoundRect(
@@ -976,38 +1128,39 @@ private fun queryDisplayName(context: Context, uri: Uri): String {
 
 @Composable
 private fun StatusIcon(status: MessageStatus, metaColor: Color, colors: AppColors) {
-    when (status) {
-        MessageStatus.SENDING -> M3Icon(
-            imageVector = AppIcons.Check,
-            contentDescription = "Wysyłanie",
-            modifier = Modifier.size(15.dp),
-            tint = metaColor.copy(alpha = 0.45f),
-        )
-        MessageStatus.SENT -> M3Icon(
-            imageVector = AppIcons.Check,
-            contentDescription = "Wysłano",
-            modifier = Modifier.size(15.dp),
-            tint = metaColor,
-        )
-        MessageStatus.DELIVERED -> M3Icon(
-            imageVector = AppIcons.DoneAll,
-            contentDescription = "Dostarczono",
-            modifier = Modifier.size(16.dp),
-            tint = metaColor,
-        )
-        MessageStatus.READ -> M3Icon(
-            imageVector = AppIcons.DoneAll,
-            contentDescription = "Przeczytano",
-            modifier = Modifier.size(16.dp),
-            tint = colors.onPrimary,
-        )
-        MessageStatus.FAILED -> M3Icon(
-            imageVector = AppIcons.Close,
-            contentDescription = "Nie wysłano",
-            modifier = Modifier.size(15.dp),
-            tint = colors.error,
-        )
+    val (icon, desc, iconSize) = when (status) {
+        MessageStatus.SENDING -> Triple(AppIcons.Check, "Wysyłanie", 15.dp)
+        MessageStatus.SENT -> Triple(AppIcons.Check, "Wysłano", 15.dp)
+        MessageStatus.DELIVERED -> Triple(AppIcons.DoneAll, "Dostarczono", 16.dp)
+        MessageStatus.READ -> Triple(AppIcons.DoneAll, "Przeczytano", 16.dp)
+        MessageStatus.FAILED -> Triple(AppIcons.Close, "Nie wysłano", 15.dp)
     }
+    val tint by animateColorAsState(
+        targetValue = when (status) {
+            MessageStatus.READ -> colors.onPrimary
+            MessageStatus.FAILED -> colors.error
+            MessageStatus.SENDING -> metaColor.copy(alpha = 0.45f)
+            else -> metaColor
+        },
+        animationSpec = tween(220),
+        label = "statusTint",
+    )
+    val scale by animateFloatAsState(
+        targetValue = if (status == MessageStatus.READ) 1.08f else 1f,
+        animationSpec = spring(dampingRatio = 0.45f, stiffness = 500f),
+        label = "statusScale",
+    )
+    M3Icon(
+        imageVector = icon,
+        contentDescription = desc,
+        modifier = Modifier
+            .size(iconSize)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+        tint = tint,
+    )
 }
 
 @Composable
@@ -1023,16 +1176,17 @@ private fun TypingBubble(cornerScale: Float) {
             modifier = Modifier
                 .clip(RoundedCornerShape((18f * cornerScale).dp))
                 .background(colors.surfaceContainerHigh)
+                .border(1.dp, colors.outlineVariant.copy(alpha = 0.35f), RoundedCornerShape((18f * cornerScale).dp))
                 .padding(horizontal = 15.dp, vertical = 12.dp),
             horizontalArrangement = Arrangement.spacedBy(5.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             repeat(3) { index ->
-                val alpha by transition.animateFloat(
-                    initialValue = 0.25f,
+                val bounce by transition.animateFloat(
+                    initialValue = 0f,
                     targetValue = 1f,
                     animationSpec = infiniteRepeatable(
-                        animation = tween(durationMillis = 450, delayMillis = index * 150, easing = LinearEasing),
+                        animation = tween(durationMillis = 420, delayMillis = index * 140, easing = FastOutSlowInEasing),
                         repeatMode = RepeatMode.Reverse,
                     ),
                     label = "dot$index",
@@ -1040,8 +1194,12 @@ private fun TypingBubble(cornerScale: Float) {
                 Box(
                     modifier = Modifier
                         .size(7.dp)
+                        .graphicsLayer {
+                            translationY = -2.8.dp.toPx() * bounce
+                            alpha = 0.35f + 0.65f * bounce
+                        }
                         .clip(CircleShape)
-                        .background(colors.onSurfaceVariant.copy(alpha = alpha)),
+                        .background(colors.onSurfaceVariant),
                 )
             }
         }

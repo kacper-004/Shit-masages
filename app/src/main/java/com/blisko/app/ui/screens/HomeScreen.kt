@@ -1,5 +1,13 @@
 package com.blisko.app.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
@@ -59,28 +67,47 @@ fun HomeScreen(
 
         DsScaffold(containerColor = Color.Transparent) { padding ->
             Box(modifier = Modifier.fillMaxSize().padding(padding)) {
-                when (tab) {
-                    0 -> ChatsScreen(
-                        chats = chats,
-                        settings = settings,
-                        typing = typing,
-                        onOpenChat = onOpenChat,
-                        onDeleteChat = { controller.deleteChat(it) },
-                        onGoNearby = { tab = 1 },
-                    )
-                    1 -> NearbyScreen(
-                        controller = controller,
-                        peers = peers,
-                        net = net,
-                        settings = settings,
-                        onOpenChat = onOpenChat,
-                    )
-                    else -> SettingsScreen(
-                        controller = controller,
-                        profile = profile,
-                        settings = settings,
-                        net = net,
-                    )
+                val animations = settings.animations
+                AnimatedContent(
+                    targetState = tab,
+                    transitionSpec = {
+                        if (!animations) {
+                            fadeIn(tween(160)) togetherWith fadeOut(tween(120))
+                        } else {
+                            val forward = targetState > initialState
+                            (fadeIn(tween(260, delayMillis = 50)) + slideInVertically(
+                                animationSpec = spring(dampingRatio = 0.85f, stiffness = 320f),
+                            ) { if (forward) it / 16 else -it / 16 }) togetherWith
+                                (fadeOut(tween(130)) + slideOutVertically(tween(200)) {
+                                    if (forward) -it / 24 else it / 24
+                                })
+                        }
+                    },
+                    label = "homeTabs",
+                ) { currentTab ->
+                    when (currentTab) {
+                        0 -> ChatsScreen(
+                            chats = chats,
+                            settings = settings,
+                            typing = typing,
+                            onOpenChat = onOpenChat,
+                            onDeleteChat = { controller.deleteChat(it) },
+                            onGoNearby = { tab = 1 },
+                        )
+                        1 -> NearbyScreen(
+                            controller = controller,
+                            peers = peers,
+                            net = net,
+                            settings = settings,
+                            onOpenChat = onOpenChat,
+                        )
+                        else -> SettingsScreen(
+                            controller = controller,
+                            profile = profile,
+                            settings = settings,
+                            net = net,
+                        )
+                    }
                 }
             }
         }

@@ -1,10 +1,25 @@
 package com.blisko.app.ui.design
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -50,6 +65,7 @@ import androidx.compose.material3.TextButton as M3TextButton
 import androidx.compose.material3.TopAppBar as M3TopAppBar
 import androidx.compose.material3.TopAppBarDefaults as M3TopAppBarDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +73,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.VisualTransformation
@@ -235,9 +252,12 @@ fun DsTopBar(
             },
             navigationIcon = {
                 if (onBack != null) {
-                    M3IconButton(onClick = onBack) {
-                        M3Icon(imageVector = AppIcons.ArrowBack, contentDescription = "Wróć")
-                    }
+                    DsIconButton(
+                        onClick = onBack,
+                        icon = AppIcons.ArrowBack,
+                        contentDescription = "Wróć",
+                        tint = colors.onBackground,
+                    )
                 }
             },
             actions = actions,
@@ -247,6 +267,18 @@ fun DsTopBar(
             ),
         )
     }
+}
+
+@Composable
+fun rememberPressScale(interaction: MutableInteractionSource, pressedScale: Float = 0.96f): Float {
+    val pressed by interaction.collectIsPressedAsState()
+    val enabled = LocalUiConfig.current.animations
+    val scale by animateFloatAsState(
+        targetValue = if (enabled && pressed) pressedScale else 1f,
+        animationSpec = spring(dampingRatio = 0.55f, stiffness = 700f),
+        label = "pressScale",
+    )
+    return scale
 }
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -280,18 +312,31 @@ fun DsCard(
             containerColor = containerColor,
             contentColor = AppTheme.colors.onSurface,
         )
+        val interaction = remember { MutableInteractionSource() }
+        val scale = rememberPressScale(interaction, 0.965f)
         val clickModifier = if (onClick != null || onLongClick != null) {
             Modifier
                 .clip(shape)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                }
                 .combinedClickable(
+                    interactionSource = interaction,
+                    indication = LocalIndication.current,
                     onClick = { onClick?.invoke() },
                     onLongClick = onLongClick,
                 )
         } else {
             Modifier
         }
+        val borderModifier = Modifier.border(
+            width = 1.dp,
+            color = AppTheme.colors.outlineVariant.copy(alpha = 0.26f),
+            shape = shape,
+        )
         M3Card(
-            modifier = modifier.then(clickModifier),
+            modifier = modifier.then(borderModifier).then(clickModifier),
             shape = shape,
             colors = cardColors,
         ) {
@@ -364,11 +409,17 @@ fun DsButton(
             }
             return
         }
+        val interaction = remember { MutableInteractionSource() }
+        val scale = rememberPressScale(interaction, 0.95f)
         M3Button(
             onClick = onClick,
-            modifier = modifier,
+            modifier = modifier.graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
             enabled = enabled,
             shape = shape,
+            interactionSource = interaction,
             colors = when (style) {
                 DsButtonStyle.TONAL -> M3ButtonDefaults.filledTonalButtonColors()
                 DsButtonStyle.DESTRUCTIVE -> M3ButtonDefaults.buttonColors(
@@ -416,10 +467,18 @@ fun DsIconButton(
             )
         }
     } else {
+        val interaction = remember { MutableInteractionSource() }
+        val scale = rememberPressScale(interaction, 0.88f)
         M3IconButton(
             onClick = onClick,
-            modifier = modifier.size(size),
+            modifier = modifier
+                .size(size)
+                .graphicsLayer {
+                    scaleX = scale
+                    scaleY = scale
+                },
             enabled = enabled,
+            interactionSource = interaction,
             colors = M3IconButtonDefaults.iconButtonColors(
                 containerColor = background,
                 contentColor = tint,
@@ -452,12 +511,18 @@ fun DsFab(
             )
         }
     } else {
+        val interaction = remember { MutableInteractionSource() }
+        val scale = rememberPressScale(interaction, 0.92f)
         M3Fab(
             onClick = onClick,
-            modifier = modifier,
+            modifier = modifier.graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
             shape = RoundedCornerShape((18f * LocalUiConfig.current.cornerScale).dp),
             containerColor = colors.primaryContainer,
             contentColor = colors.onPrimaryContainer,
+            interactionSource = interaction,
         ) {
             M3Icon(
                 imageVector = icon,
@@ -801,6 +866,7 @@ fun DsFloatingNavBar(
     modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
+    val animations = LocalUiConfig.current.animations
     val shape = RoundedCornerShape(32.dp)
     val highlight = if (colors.isDark) Color.White.copy(alpha = 0.22f) else Color.White.copy(alpha = 0.75f)
     Box(
@@ -838,20 +904,46 @@ fun DsFloatingNavBar(
         ) {
             items.forEachIndexed { index, item ->
                 val selected = index == selectedIndex
+                val interaction = remember { MutableInteractionSource() }
+                val pressed by interaction.collectIsPressedAsState()
+                val pressScale by animateFloatAsState(
+                    targetValue = if (animations && pressed) 0.94f else 1f,
+                    animationSpec = spring(dampingRatio = 0.55f, stiffness = 650f),
+                    label = "navPress",
+                )
+                val weight by animateFloatAsState(
+                    targetValue = if (selected) 1.6f else 1f,
+                    animationSpec = if (animations) spring(dampingRatio = 0.72f, stiffness = 380f) else tween(0),
+                    label = "navWeight",
+                )
+                val bg by animateColorAsState(
+                    targetValue = if (selected) colors.primaryContainer else Color.Transparent,
+                    animationSpec = tween(if (animations) 260 else 0),
+                    label = "navBg",
+                )
+                val tint by animateColorAsState(
+                    targetValue = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                    animationSpec = tween(if (animations) 220 else 0),
+                    label = "navTint",
+                )
+                val iconScale by animateFloatAsState(
+                    targetValue = if (selected) 1.1f else 1f,
+                    animationSpec = spring(dampingRatio = 0.5f, stiffness = 500f),
+                    label = "navIcon",
+                )
                 Row(
                     modifier = Modifier
-                        .weight(if (selected) 1.5f else 1f)
+                        .weight(weight)
+                        .graphicsLayer {
+                            scaleX = pressScale
+                            scaleY = pressScale
+                        }
                         .clip(RoundedCornerShape(24.dp))
-                        .background(
-                            if (selected) {
-                                Brush.verticalGradient(
-                                    listOf(colors.primaryContainer, colors.primaryContainer.copy(alpha = 0.82f)),
-                                )
-                            } else {
-                                Brush.verticalGradient(listOf(Color.Transparent, Color.Transparent))
-                            },
-                        )
-                        .clickable { onSelect(index) }
+                        .background(bg)
+                        .clickable(
+                            interactionSource = interaction,
+                            indication = LocalIndication.current,
+                        ) { onSelect(index) }
                         .padding(horizontal = 6.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.Center,
                     verticalAlignment = Alignment.CenterVertically,
@@ -859,36 +951,70 @@ fun DsFloatingNavBar(
                     M3Icon(
                         imageVector = item.icon,
                         contentDescription = item.label,
-                        modifier = Modifier.size(22.dp),
-                        tint = if (selected) colors.onPrimaryContainer else colors.onSurfaceVariant,
+                        modifier = Modifier
+                            .size(22.dp)
+                            .graphicsLayer {
+                                scaleX = iconScale
+                                scaleY = iconScale
+                            },
+                        tint = tint,
                     )
-                    if (item.badge > 0) {
-                        Spacer(Modifier.width(4.dp))
-                        Box(
-                            modifier = Modifier
-                                .size(17.dp)
-                                .clip(CircleShape)
-                                .background(colors.error),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            M3Text(
-                                text = if (item.badge > 9) "9+" else item.badge.toString(),
-                                color = colors.onError,
-                                fontSize = 9.sp,
-                                fontWeight = FontWeight.Bold,
+                    AnimatedVisibility(
+                        visible = item.badge > 0,
+                        enter = if (animations) {
+                            fadeIn(tween(160)) + scaleIn(
+                                initialScale = 0.5f,
+                                animationSpec = spring(dampingRatio = 0.45f, stiffness = 500f),
+                            )
+                        } else {
+                            fadeIn(tween(0))
+                        },
+                        exit = if (animations) fadeOut(tween(120)) + scaleOut(targetScale = 0.5f) else fadeOut(tween(0)),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(Modifier.width(4.dp))
+                            Box(
+                                modifier = Modifier
+                                    .size(17.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.error),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                M3Text(
+                                    text = if (item.badge > 9) "9+" else item.badge.toString(),
+                                    color = colors.onError,
+                                    fontSize = 9.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                )
+                            }
+                        }
+                    }
+                    AnimatedVisibility(
+                        visible = selected,
+                        enter = if (animations) {
+                            fadeIn(tween(200, delayMillis = 50)) + expandHorizontally(
+                                animationSpec = tween(220, easing = FastOutSlowInEasing),
+                            )
+                        } else {
+                            fadeIn(tween(0))
+                        },
+                        exit = if (animations) {
+                            fadeOut(tween(90)) + shrinkHorizontally(animationSpec = tween(150))
+                        } else {
+                            fadeOut(tween(0))
+                        },
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(Modifier.width(6.dp))
+                            AppText(
+                                text = item.label,
+                                style = AppTextStyle.CAPTION,
+                                color = colors.onPrimaryContainer,
+                                fontWeight = FontWeight.SemiBold,
                                 maxLines = 1,
                             )
                         }
-                    }
-                    if (selected) {
-                        Spacer(Modifier.width(6.dp))
-                        AppText(
-                            text = item.label,
-                            style = AppTextStyle.CAPTION,
-                            color = colors.onPrimaryContainer,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                        )
                     }
                 }
             }

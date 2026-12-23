@@ -1,5 +1,12 @@
 package com.blisko.app.ui.screens
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -137,6 +144,11 @@ fun ChatsScreen(
             else -> {
                 items(filtered, key = { it.peerId }) { chat ->
                     ChatRow(
+                        modifier = Modifier.animateItem(
+                            fadeInSpec = tween(260),
+                            fadeOutSpec = tween(160),
+                            placementSpec = spring(dampingRatio = 0.8f, stiffness = 420f),
+                        ),
                         chat = chat,
                         use24h = settings.time24h,
                         compact = settings.compactChats,
@@ -176,12 +188,13 @@ private fun ChatRow(
     isTyping: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val colors = AppTheme.colors
     val last = chat.lastMessage
     val unread = chat.unreadCount
     DsCard(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 4.dp),
         onClick = onClick,
@@ -230,22 +243,31 @@ private fun ChatRow(
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f),
                     )
-                    if (unread > 0) {
-                        Spacer(Modifier.width(8.dp))
-                        Box(
-                            modifier = Modifier
-                                .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
-                                .clip(CircleShape)
-                                .background(colors.primary)
-                                .padding(horizontal = 6.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            M3Text(
-                                text = if (unread > 99) "99+" else unread.toString(),
-                                color = colors.onPrimary,
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                            )
+                    AnimatedVisibility(
+                        visible = unread > 0,
+                        enter = fadeIn(tween(180)) + scaleIn(
+                            initialScale = 0.5f,
+                            animationSpec = spring(dampingRatio = 0.45f, stiffness = 500f),
+                        ),
+                        exit = fadeOut(tween(120)) + scaleOut(targetScale = 0.5f),
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Spacer(Modifier.width(8.dp))
+                            Box(
+                                modifier = Modifier
+                                    .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
+                                    .clip(CircleShape)
+                                    .background(colors.primary)
+                                    .padding(horizontal = 6.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                M3Text(
+                                    text = if (unread > 99) "99+" else unread.toString(),
+                                    color = colors.onPrimary,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
                         }
                     }
                 }

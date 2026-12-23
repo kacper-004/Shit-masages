@@ -1,5 +1,13 @@
 package com.blisko.app.ui.screens
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -19,11 +27,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon as M3Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -174,6 +184,11 @@ fun NearbyScreen(
         } else {
             items(sortedPeers, key = { it.id }) { peer ->
                 PeerRow(
+                    modifier = Modifier.animateItem(
+                        fadeInSpec = tween(260),
+                        fadeOutSpec = tween(160),
+                        placementSpec = spring(dampingRatio = 0.8f, stiffness = 420f),
+                    ),
                     peer = peer,
                     onOpen = {
                         controller.ensureChat(peer)
@@ -213,33 +228,68 @@ private fun NearbySectionTitle(text: String, trailing: String? = null) {
 @Composable
 private fun StatusPill(active: Boolean, label: String) {
     val colors = AppTheme.colors
+    val pillBg by animateColorAsState(
+        targetValue = if (active) colors.primaryContainer else colors.surfaceContainerHigh,
+        animationSpec = tween(320),
+        label = "pillBg",
+    )
+    val textColor by animateColorAsState(
+        targetValue = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
+        animationSpec = tween(320),
+        label = "pillText",
+    )
+    val dotColor by animateColorAsState(
+        targetValue = if (active) Color(0xFF2ECC71) else colors.outline,
+        animationSpec = tween(320),
+        label = "pillDot",
+    )
+    val pulse = if (active) {
+        val transition = rememberInfiniteTransition(label = "pillPulse")
+        val value by transition.animateFloat(
+            initialValue = 0.45f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(900, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "pulse",
+        )
+        value
+    } else {
+        1f
+    }
     Row(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(if (active) colors.primaryContainer else colors.surfaceContainerHigh)
+            .background(pillBg)
             .padding(horizontal = 10.dp, vertical = 6.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Box(
             modifier = Modifier
                 .size(7.dp)
+                .graphicsLayer {
+                    scaleX = if (active) 0.8f + 0.35f * pulse else 1f
+                    scaleY = if (active) 0.8f + 0.35f * pulse else 1f
+                    alpha = if (active) 0.45f + 0.55f * pulse else 1f
+                }
                 .clip(CircleShape)
-                .background(if (active) Color(0xFF2ECC71) else colors.outline),
+                .background(dotColor),
         )
         Spacer(Modifier.width(6.dp))
         AppText(
             text = label,
             style = AppTextStyle.CAPTION,
-            color = if (active) colors.onPrimaryContainer else colors.onSurfaceVariant,
+            color = textColor,
         )
     }
 }
 
 @Composable
-private fun PeerRow(peer: Peer, onOpen: () -> Unit) {
+private fun PeerRow(peer: Peer, onOpen: () -> Unit, modifier: Modifier = Modifier) {
     val colors = AppTheme.colors
     DsCard(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 14.dp, vertical = 4.dp),
         onClick = onOpen,

@@ -2,8 +2,25 @@ package com.blisko.app.ui.screens
 
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -39,9 +56,11 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.ImeAction
@@ -66,6 +85,7 @@ import com.blisko.app.ui.design.DsSegmented
 import com.blisko.app.ui.design.DsTextField
 import com.blisko.app.ui.theme.AppIcons
 import com.blisko.app.ui.theme.AppTheme
+import com.blisko.app.ui.theme.LocalUiConfig
 import kotlinx.coroutines.launch
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -92,6 +112,22 @@ fun OnboardingScreen(controller: AppController) {
     var portText by rememberSaveable { mutableStateOf(settings.serverPort.toString()) }
     var showServer by rememberSaveable { mutableStateOf(false) }
     val scroll = rememberScrollState()
+    val animations = LocalUiConfig.current.animations
+    val logoFloat: Float
+    if (animations) {
+        val transition = rememberInfiniteTransition(label = "logo")
+        logoFloat = transition.animateFloat(
+            initialValue = 0f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(2600, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "logoFloat",
+        ).value
+    } else {
+        logoFloat = 0f
+    }
 
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.GetContent()) { uri ->
         if (uri != null) {
@@ -214,9 +250,22 @@ fun OnboardingScreen(controller: AppController) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(
                     modifier = Modifier
+                        .graphicsLayer {
+                            val s = 1f + 0.03f * logoFloat
+                            scaleX = s
+                            scaleY = s
+                            translationY = -3.dp.toPx() * logoFloat
+                        }
+                        .shadow(
+                            elevation = 14.dp,
+                            shape = RoundedCornerShape(19.dp),
+                            ambientColor = Color(0xFF0A84FF).copy(alpha = 0.45f),
+                            spotColor = Color(0xFF6B4DFF).copy(alpha = 0.55f),
+                        )
                         .size(58.dp)
                         .clip(RoundedCornerShape(19.dp))
-                        .background(Brush.linearGradient(listOf(Color(0xFF0A84FF), Color(0xFF6B4DFF)))),
+                        .background(Brush.linearGradient(listOf(Color(0xFF0A84FF), Color(0xFF6B4DFF))))
+                        .border(1.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(19.dp)),
                     contentAlignment = Alignment.Center,
                 ) {
                     M3Icon(
@@ -311,115 +360,126 @@ fun OnboardingScreen(controller: AppController) {
                     keyboardActions = KeyboardActions(onDone = { submit() }),
                 )
 
-                if (isRegister) {
-                    Spacer(Modifier.height(10.dp))
-                    DsTextField(
-                        value = password2,
-                        onValueChange = { if (it.length <= 64) { password2 = it; error = null } },
-                        placeholder = "Powtórz hasło",
-                        leadingIcon = AppIcons.Lock,
-                        visualTransformation = PasswordVisualTransformation(),
-                        modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(
-                            keyboardType = KeyboardType.Password,
-                            imeAction = ImeAction.Next,
-                        ),
-                    )
+                AnimatedVisibility(
+                    visible = isRegister,
+                    enter = expandVertically(
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 320f),
+                    ) + fadeIn(tween(240, delayMillis = 60)),
+                    exit = shrinkVertically(animationSpec = tween(220)) + fadeOut(tween(140)),
+                ) {
+                    Column {
+                        Spacer(Modifier.height(10.dp))
+                        DsTextField(
+                            value = password2,
+                            onValueChange = { if (it.length <= 64) { password2 = it; error = null } },
+                            placeholder = "Powtórz hasło",
+                            leadingIcon = AppIcons.Lock,
+                            visualTransformation = PasswordVisualTransformation(),
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(
+                                keyboardType = KeyboardType.Password,
+                                imeAction = ImeAction.Next,
+                            ),
+                        )
 
-                    Spacer(Modifier.height(10.dp))
-                    DsTextField(
-                        value = name,
-                        onValueChange = { if (it.length <= 30) { name = it; error = null } },
-                        placeholder = "Twoje imię lub pseudonim",
-                        leadingIcon = AppIcons.Person,
-                        modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(
-                            capitalization = KeyboardCapitalization.Words,
-                            imeAction = ImeAction.Next,
-                        ),
-                    )
+                        Spacer(Modifier.height(10.dp))
+                        DsTextField(
+                            value = name,
+                            onValueChange = { if (it.length <= 30) { name = it; error = null } },
+                            placeholder = "Twoje imię lub pseudonim",
+                            leadingIcon = AppIcons.Person,
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(
+                                capitalization = KeyboardCapitalization.Words,
+                                imeAction = ImeAction.Next,
+                            ),
+                        )
 
-                    Spacer(Modifier.height(10.dp))
-                    DsTextField(
-                        value = status,
-                        onValueChange = { if (it.length <= 60) status = it },
-                        placeholder = "Status (opcjonalnie)",
-                        leadingIcon = AppIcons.Edit,
-                        modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                        keyboardActions = KeyboardActions(onDone = { submit() }),
-                    )
+                        Spacer(Modifier.height(10.dp))
+                        DsTextField(
+                            value = status,
+                            onValueChange = { if (it.length <= 60) status = it },
+                            placeholder = "Status (opcjonalnie)",
+                            leadingIcon = AppIcons.Edit,
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { submit() }),
+                        )
 
-                    Spacer(Modifier.height(16.dp))
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(
-                            modifier = Modifier.clip(RoundedCornerShape(50)).clickable(enabled = !busyAvatar) {
-                                imagePicker.launch("image/*")
-                            },
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Avatar(
-                                name = name.ifBlank { "?" },
-                                colorIndex = avatar,
-                                size = 58.dp,
-                                imageData = avatarData,
-                            )
-                            if (busyAvatar) {
-                                DsLoading(size = 26.dp)
-                            }
-                        }
-                        Spacer(Modifier.width(14.dp))
-                        Column(modifier = Modifier.weight(1f)) {
-                            AppText(text = "Zdjęcie profilowe", style = AppTextStyle.LABEL)
-                            Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                AppText(
-                                    text = "Wybierz z galerii",
-                                    style = AppTextStyle.CAPTION,
-                                    color = colors.primary,
-                                    modifier = Modifier
-                                        .clip(RoundedCornerShape(50))
-                                        .clickable(enabled = !busyAvatar) { imagePicker.launch("image/*") }
-                                        .padding(horizontal = 6.dp, vertical = 4.dp),
+                        Spacer(Modifier.height(16.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Box(
+                                modifier = Modifier.clip(RoundedCornerShape(50)).clickable(enabled = !busyAvatar) {
+                                    imagePicker.launch("image/*")
+                                },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Avatar(
+                                    name = name.ifBlank { "?" },
+                                    colorIndex = avatar,
+                                    size = 58.dp,
+                                    imageData = avatarData,
                                 )
-                                if (avatarData.isNotEmpty()) {
-                                    AppText(
-                                        text = "Usuń",
-                                        style = AppTextStyle.CAPTION,
-                                        color = colors.error,
-                                        modifier = Modifier
-                                            .clip(RoundedCornerShape(50))
-                                            .clickable(enabled = !busyAvatar) { avatarData = "" }
-                                            .padding(horizontal = 6.dp, vertical = 4.dp),
-                                    )
+                                if (busyAvatar) {
+                                    DsLoading(size = 26.dp)
                                 }
                             }
-                            AppText(
-                                text = "Albo wybierz kolor tła z inicjałami",
-                                style = AppTextStyle.CAPTION,
-                                color = colors.onSurfaceVariant,
-                            )
+                            Spacer(Modifier.width(14.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                AppText(text = "Zdjęcie profilowe", style = AppTextStyle.LABEL)
+                                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                    AppText(
+                                        text = "Wybierz z galerii",
+                                        style = AppTextStyle.CAPTION,
+                                        color = colors.primary,
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .clickable(enabled = !busyAvatar) { imagePicker.launch("image/*") }
+                                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                                    )
+                                    if (avatarData.isNotEmpty()) {
+                                        AppText(
+                                            text = "Usuń",
+                                            style = AppTextStyle.CAPTION,
+                                            color = colors.error,
+                                            modifier = Modifier
+                                                .clip(RoundedCornerShape(50))
+                                                .clickable(enabled = !busyAvatar) { avatarData = "" }
+                                                .padding(horizontal = 6.dp, vertical = 4.dp),
+                                        )
+                                    }
+                                }
+                                AppText(
+                                    text = "Albo wybierz kolor tła z inicjałami",
+                                    style = AppTextStyle.CAPTION,
+                                    color = colors.onSurfaceVariant,
+                                )
+                            }
                         }
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                        verticalArrangement = Arrangement.spacedBy(0.dp),
-                    ) {
-                        AvatarPalette.forEachIndexed { index, color ->
-                            ColorChoice(
-                                color = color,
-                                selected = avatar == index,
-                                onClick = { avatar = index },
-                                size = 32.dp,
-                            )
+                        Spacer(Modifier.height(8.dp))
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                            verticalArrangement = Arrangement.spacedBy(0.dp),
+                        ) {
+                            AvatarPalette.forEachIndexed { index, color ->
+                                ColorChoice(
+                                    color = color,
+                                    selected = avatar == index,
+                                    onClick = { avatar = index },
+                                    size = 32.dp,
+                                )
+                            }
                         }
                     }
                 }
 
-                val err = error
-                if (err != null) {
+                AnimatedVisibility(
+                    visible = error != null,
+                    enter = expandVertically(animationSpec = tween(200)) + fadeIn(tween(200)),
+                    exit = shrinkVertically(animationSpec = tween(160)) + fadeOut(tween(120)),
+                ) {
                     AppText(
-                        text = err,
+                        text = error.orEmpty(),
                         style = AppTextStyle.CAPTION,
                         color = colors.error,
                         modifier = Modifier.padding(top = 10.dp),
@@ -427,27 +487,39 @@ fun OnboardingScreen(controller: AppController) {
                 }
 
                 Spacer(Modifier.height(16.dp))
-                if (busy) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
-                        horizontalArrangement = Arrangement.Center,
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        DsLoading(size = 22.dp)
-                        Spacer(Modifier.width(10.dp))
-                        AppText(
-                            text = if (isRegister) "Tworzenie konta na serwerze..." else "Łączenie z serwerem...",
-                            style = AppTextStyle.SUBTITLE,
-                            color = colors.onSurfaceVariant,
+                AnimatedContent(
+                    targetState = busy,
+                    transitionSpec = {
+                        (fadeIn(tween(180)) + scaleIn(
+                            initialScale = 0.82f,
+                            animationSpec = spring(dampingRatio = 0.6f, stiffness = 450f),
+                        )) togetherWith (fadeOut(tween(120)) + scaleOut(targetScale = 0.82f, animationSpec = tween(140)))
+                    },
+                    modifier = Modifier.fillMaxWidth(),
+                    label = "authButton",
+                ) { isBusy ->
+                    if (isBusy) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().padding(vertical = 10.dp),
+                            horizontalArrangement = Arrangement.Center,
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            DsLoading(size = 22.dp)
+                            Spacer(Modifier.width(10.dp))
+                            AppText(
+                                text = if (isRegister) "Tworzenie konta na serwerze..." else "Łączenie z serwerem...",
+                                style = AppTextStyle.SUBTITLE,
+                                color = colors.onSurfaceVariant,
+                            )
+                        }
+                    } else {
+                        DsButton(
+                            text = if (isRegister) "Utwórz konto" else "Zaloguj się",
+                            onClick = { submit() },
+                            modifier = Modifier.fillMaxWidth(),
+                            icon = AppIcons.Check,
                         )
                     }
-                } else {
-                    DsButton(
-                        text = if (isRegister) "Utwórz konto" else "Zaloguj się",
-                        onClick = { submit() },
-                        modifier = Modifier.fillMaxWidth(),
-                        icon = AppIcons.Check,
-                    )
                 }
             }
 
@@ -493,25 +565,33 @@ fun OnboardingScreen(controller: AppController) {
                         color = colors.primary,
                     )
                 }
-                if (showServer) {
-                    Spacer(Modifier.height(10.dp))
-                    DsTextField(
-                        value = serverText,
-                        onValueChange = { serverText = it; error = null },
-                        placeholder = "Adres serwera, np. 192.168.1.10 lub domena",
-                        leadingIcon = AppIcons.Bolt,
-                        modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    DsTextField(
-                        value = portText,
-                        onValueChange = { portText = it.filter { ch -> ch.isDigit() }.take(5); error = null },
-                        placeholder = "Port (domyślnie ${Wire.SERVER_PORT})",
-                        leadingIcon = AppIcons.Wifi,
-                        modifier = Modifier.fillMaxWidth(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
-                    )
+                AnimatedVisibility(
+                    visible = showServer,
+                    enter = expandVertically(
+                        animationSpec = spring(dampingRatio = 0.85f, stiffness = 340f),
+                    ) + fadeIn(tween(220)),
+                    exit = shrinkVertically(animationSpec = tween(200)) + fadeOut(tween(120)),
+                ) {
+                    Column {
+                        Spacer(Modifier.height(10.dp))
+                        DsTextField(
+                            value = serverText,
+                            onValueChange = { serverText = it; error = null },
+                            placeholder = "Adres serwera, np. 192.168.1.10 lub domena",
+                            leadingIcon = AppIcons.Bolt,
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Next),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        DsTextField(
+                            value = portText,
+                            onValueChange = { portText = it.filter { ch -> ch.isDigit() }.take(5); error = null },
+                            placeholder = "Port (domyślnie ${Wire.SERVER_PORT})",
+                            leadingIcon = AppIcons.Wifi,
+                            modifier = Modifier.fillMaxWidth(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number, imeAction = ImeAction.Done),
+                        )
+                    }
                 }
             }
 
