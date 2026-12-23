@@ -2,8 +2,9 @@
 'use strict';
 
 // Blisko relay server - zero dependencies, runs with plain Node.js.
-// Usage: node server/blisko-server.js [--port 42102] [--password twoje-haslo]
+// Usage: node server/blisko-server.js [--port 42102] [--password twoje-haslo] [--verbose]
 // Env:   BLISKO_PORT, BLISKO_PASSWORD
+// Logs are off by default; pass --verbose to print connection/message events.
 
 const net = require('net');
 const os = require('os');
@@ -18,12 +19,15 @@ function arg(name, fallback) {
 }
 const PORT = parseInt(arg('port', process.env.BLISKO_PORT || '42102'), 10);
 const PASSWORD = arg('password', process.env.BLISKO_PASSWORD || '');
+const VERBOSE = args.includes('--verbose');
+const TTY = !!process.stdout.isTTY;
 
 const clients = new Map(); // id -> { id, name, status, avatar, socket }
 const pending = new Map(); // toId -> [msg]
 const msgSender = new Map(); // msgId -> fromId
 
 function log(...a) {
+  if (!VERBOSE) return;
   console.log(new Date().toISOString().slice(11, 19), ...a);
 }
 function send(socket, obj) {
@@ -326,6 +330,49 @@ async function upnpClose(mapping, port) {
 
 let activeMapping = null;
 
+const panel = { ext: 'searching', extIp: '' };
+
+function isPrivateIp(ip) {
+  return /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|127\.)/.test(ip);
+}
+
+function paint(code, text) {
+  return TTY ? '\x1b[' + code + 'm' + text + '\x1b[0m' : text;
+}
+
+function drawPanel() {
+  const lan = lanIPv4();
+  const line = '─'.repeat(54);
+  const out = [];
+  if (TTY) process.stdout.write('\x1b[2J\x1b[H');
+  out.push('');
+  out.push(paint('36;1', '  ┌' + line + '┐'));
+  out.push(paint('36;1', '  │') + '                    ' + paint('36;1', 'B L I S K O') + '  ' + paint('1', 'SERWER') + '               ' + paint('36;1', '│'));
+  out.push(paint('36;1', '  ├' + line + '┤'));
+  out.push('   Status         ' + paint('32;1', '● DZIAŁA'));
+  out.push('   Port TCP       ' + paint('1', String(PORT)));
+  out.push('   Hasło          ' + (PASSWORD ? paint('32', 'ustawione') : paint('2', 'brak')));
+  out.push('   Adres w Wi-Fi  ' + (lan ? paint('1', lan.address + ':' + PORT) : paint('2', 'brak sieci')));
+  if (panel.ext === 'searching') {
+    out.push('   Adres zdalny   ' + paint('2', 'sprawdzam router (UPnP)...'));
+  } else if (panel.ext === 'ok' && panel.extIp) {
+    const priv = isPrivateIp(panel.extIp);
+    out.push('   Adres zdalny   ' + paint(priv ? '33;1' : '32;1', panel.extIp + ':' + PORT) + (priv ? paint('33', '  (CGNAT/podwójny NAT?)') : ''));
+  } else if (panel.ext === 'ok') {
+    out.push('   Adres zdalny   ' + paint('33', 'port otwarty, brak zewnętrznego IP'));
+  } else {
+    out.push('   Adres zdalny   ' + paint('2', 'niedostępny — przekieruj port lub użyj ngrok'));
+  }
+  out.push('   Osoby online   ' + paint('1', String(clients.size)));
+  out.push(paint('36;1', '  ├' + line + '┤'));
+  out.push(paint('2', '   W aplikacji: Ustawienia → Sieć → Sposób łączenia: Serwer'));
+  out.push(paint('2', '   Zostaw to okno otwarte — zamknięcie = wyłączenie serwera.'));
+  out.push(paint('36;1', '  └' + line + '┘'));
+  out.push('');
+  console.log(out.join('\n'));
+  process.title = 'Blisko Serwer  •  online: ' + clients.size;
+}
+
 const server = net.createServer((socket) => {
   socket.setNoDelay(true);
   socket.setKeepAlive(true, 15000);
@@ -390,6 +437,7 @@ const server = net.createServer((socket) => {
           queued.forEach((m) => send(socket, m));
           log('delivered', queued.length, 'queued msg(s) to', client.name);
         }
+        drawPanel();
       } else {
         handleLine(client, line);
       }
@@ -404,6 +452,7 @@ const server = net.createServer((socket) => {
       clients.delete(id);
       broadcast({ app: APP, t: 'bye', id });
       log('logout', cur.name, '| online:', clients.size);
+      drawPanel();
     }
     client = null;
   };
@@ -412,51 +461,23 @@ const server = net.createServer((socket) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log('==============================================');
-  console.log('  Blisko - serwer relay');
-  console.log('==============================================');
-  console.log('  Port TCP: ' + PORT + (PASSWORD ? '  (hasło: ustawione)' : '  (bez hasła)'));
-  const nets = os.networkInterfaces();
-  for (const name of Object.keys(nets)) {
-    for (const ni of nets[name] || []) {
-      if (ni.family === 'IPv4' && !ni.internal) {
-        console.log('  Adres:    ' + ni.address + ':' + PORT + '  (' + name + ')');
-      }
-    }
-  }
-  console.log('  W aplikacji: Ustawienia -> Siec -> Serwer, wpisz adres i port.');
-  console.log('  W internecie przekieruj port TCP na routerze lub uzyj tunelu (np. Tailscale).');
-  console.log('==============================================');
-
+  drawPanel();
   upnpOpen(PORT)
     .then((m) => {
       if (!m) {
-        console.log('  [UPnP] Nie udalo sie automatycznie otworzyc portu na routerze.');
-        console.log('  [UPnP] Przekieruj TCP ' + PORT + ' recznie lub uzyj ngrok/Tailscale.');
+        panel.ext = 'none';
+        drawPanel();
         return;
       }
       activeMapping = m;
-      console.log('==============================================');
-      console.log('  [UPnP] Port TCP ' + PORT + ' przekierowany na ' + m.lan + ' (' + m.lanName + ')');
-      if (m.ip) {
-        const isPrivate = /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|100\.(6[4-9]|[7-9]\d|1[01]\d|12[0-7])\.|127\.)/.test(m.ip);
-        console.log('  ZDALNY ADRES: ' + m.ip + ':' + PORT);
-        if (isPrivate) {
-          console.log('  UWAGA: router pokazuje prywatny adres zewnetrzny (' + m.ip + ').');
-          console.log('  To podwojny NAT lub CGNAT - z internetu ten adres moze byc nieosiagalny.');
-          console.log('  Sprawdz dzialanie na danych mobilnych. Jesli nie laczy - uzyj ngrok tcp ' + PORT);
-          console.log('  albo Tailscale (dziala zawsze, nawet za CGNAT).');
-        } else {
-          console.log('  Wpisz go w aplikacji (Ustawienia -> Siec -> Serwer) - zadziala tez poza domem,');
-          console.log('  na danych mobilnych i w kazdej innej sieci Wi-Fi.');
-          console.log('  Uwaga: adres moze sie zmienic po restarcie routera - wtedy przepisz go z tutaj.');
-        }
-      } else {
-        console.log('  [UPnP] Port otwarty, ale router nie podal zewnetrznego IP.');
-      }
-      console.log('==============================================');
+      panel.ext = 'ok';
+      panel.extIp = m.ip || '';
+      drawPanel();
     })
-    .catch(() => {});
+    .catch(() => {
+      panel.ext = 'none';
+      drawPanel();
+    });
 });
 
 let shuttingDown = false;

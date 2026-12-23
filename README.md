@@ -33,9 +33,11 @@ Protokół jest tekstowy (JSON): `hello`, `probe`, `bye`, `msg`, `ack`, `read`, 
 
 Serwer to jeden plik Node.js **bez żadnych zależności** — wystarczy Node 18+.
 
+Najprościej: kliknij dwukrotnie **`start-server.bat`** w folderze projektu (sam znajdzie Node.js i pokaże panel statusu; można mu dopisać argumenty, np. `start-server.bat --password moje-haslo`). Panel pokazuje port, adres w Wi-Fi, adres zdalny (UPnP) i liczbę osób online. Serwer domyślnie nie zapisuje żadnych logów — ewentualne szczegóły włączy `--verbose`.
+
 ```bash
 node server/blisko-server.js                          # port 42102, bez hasła
-node server/blisko-server.js --port 42102 --password moje-haslo
+node server/blisko-server.js --port 42102 --password moje-haslo --verbose
 # albo przez zmienne środowiskowe: BLISKO_PORT, BLISKO_PASSWORD
 ```
 
